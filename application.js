@@ -169,7 +169,7 @@ async function createApplication(options = {}) {
     if (method === 'delete') {
       if (Number(account.balance_cents) !== 0) throw new HttpError(409, 'Transfer the remaining balance before closing this account.');
       if (Number((await client.query("SELECT count(*) AS count FROM accounts WHERE user_id=$1 AND status='active'", [user.id])).rows[0].count) <= 1) throw new HttpError(409, 'Keep at least one savings account open.');
-      if ((await client.query("SELECT id FROM scheduled_payments WHERE user_id=$1 AND status='active' AND payload_json->>'fromId'=$2 LIMIT 1", [user.id, String(account.id)])).rowCount) throw new HttpError(409, 'Cancel active instructions before closing this account.');
+      if ((await client.query("SELECT id FROM scheduled_payments WHERE user_id=$1 AND status='active' AND (payload_json->>'fromId'=$2 OR (type='transfer' AND payload_json->>'number'=$3)) LIMIT 1", [user.id, String(account.id),account.number])).rowCount) throw new HttpError(409, 'Cancel active instructions before closing this account.');
       updated = (await client.query("UPDATE accounts SET status='closed' WHERE id=$1 RETURNING *", [id])).rows[0];
     } else updated = (await client.query('UPDATE accounts SET name=$2 WHERE id=$1 RETURNING *', [id, accountName(req.body?.name)])).rows[0];
     await client.query('INSERT INTO audit_log(actor_id,target_user_id,event_type,metadata) VALUES($1,$1,$2,$3)', [user.id, method === 'delete' ? 'account.closed' : 'account.renamed', { accountId: String(id) }]);

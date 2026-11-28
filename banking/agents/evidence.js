@@ -38,6 +38,14 @@ function withoutReconciliationCounts(text, results) {
   }
   return text;
 }
+function withoutDraftChoiceCounts(text,results){
+  const value=results.findLast(r=>r.tool==='prepare_payment_draft')?.value,issue=value?.inputIssue;
+  const nouns={amount:'(?:payment\\s+)?amounts',frequency:'(?:payment\\s+)?frequencies|recurrence\\s+options',date:'(?:scheduled\\s+)?dates|date\\s+and\\s+time\\s+options'};
+  if(!value?.needsClarification||!issue||!Number.isSafeInteger(issue.count)||issue.count<2||!Object.hasOwn(nouns,issue.field))return text;
+  const words=['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty'];
+  const pattern=new RegExp('\\b(?:'+issue.count+(words[issue.count]?'|'+words[issue.count]:'')+')\\s+(?:(?:possible|different|distinct|conflicting|alternative|separate)\\s+){0,3}(?:'+nouns[issue.field]+')\\b','gi');
+  return text.replace(pattern,(match,offset,source)=>/(?:SGD|USD|EUR|MYR|AUD|GBP|CNY|HKD|JPY|INR|CHF|S\$|\$|[\u00a3\u00a5\u20ac+-]|\bminus|\bnegative)\s*$/i.test(source.slice(0,offset))?match:'[verified input choices]');
+}
 function narrativeIssue(reply, report, { results = [], evidence = [], requireCitations = false } = {}) {
   reply=reply.normalize('NFKC');
   if(/\[(?!(?:E\d+)\])[^\]\n]{1,120}\]|\b(?:SGD|S?\$)\s*(?:\[|\{|<)|\b(?:insert|replace with)\s+(?:the\s+)?(?:amount|balance|figure|value)\b/i.test(reply))return 'The answer contains an unresolved placeholder. Refer to the retrieved figures in the application instead of inserting template text.';
@@ -74,6 +82,7 @@ function narrativeIssue(reply, report, { results = [], evidence = [], requireCit
   // Accept only exact counts tied to a single retrieved reconciliation result
   // and their specific nouns. Unrelated numbers and incorrect totals still fail.
   qualitative=withoutReconciliationCounts(qualitative,results);
+  qualitative=withoutDraftChoiceCounts(qualitative,results);
   const draftEvidence=results.findLast(r=>r.tool==='prepare_payment_draft')?.value;
   if(draftEvidence?.draft?.frequency==='once')qualitative=qualitative.replace(/\bone[ \u2010-\u2014-](?:off|time)\b/gi,'[nonrecurring]');
   if(!requireCitations)qualitative=qualitative.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '');
@@ -142,6 +151,7 @@ function narrativeIssue(reply, report, { results = [], evidence = [], requireCit
 }
 function relevanceIssue(message, results, intent) {
   const tools = new Set(results.map(r => r.tool));
+  if(tools.has('get_payment_sources')&&DRAFT_INTENT.test(message)&&require('./response').actionRequested(message,{action:'draft',legacy:true})&&!tools.has('prepare_payment_draft'))return 'Validate this explicit payment-form request with prepare_payment_draft before diagnosing its missing or invalid details. Source-account balances alone do not establish draft validation results.';
   // Semantic interpretation chooses tools; it cannot redefine an explicit
   // financial period or substitute a different customer-facing output.
   if(intent){

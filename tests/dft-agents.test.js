@@ -58,7 +58,8 @@ pg('Multi-turn payment planning asks for missing details and creates only author
   assert.equal(answer.data.requiresAuthorization,true);
   const schedule=await post(client,'assistant',{message:'Schedule transfer SGD 10 to 1020002001 tomorrow weekly'});
   assert.equal(schedule.status,200,JSON.stringify(schedule.data));assert.equal(schedule.data.actions[0].type,'draft_schedule');assert.equal(schedule.data.actions[0].draft.frequency,'weekly');assert.ok(Date.parse(schedule.data.actions[0].draft.scheduledAt)>Date.now());
-  assert.equal((await post(client,'assistant',{message:'Schedule transfer SGD 10 to 1020002001 at 2030-02-31T02:00:00Z once'})).status,400);
+  const invalidDate=await post(client,'assistant',{message:'Schedule transfer SGD 10 to 1020002001 at 2030-02-31T02:00:00Z once'});
+  assert.equal(invalidDate.status,200);assert.equal(invalidDate.data.clarification,true);assert.deepEqual(invalidDate.data.actions,[]);assert.match(JSON.stringify(invalidDate.data.items),/real calendar date/);
   const bill=await post(client,'assistant',{message:'Pay SGD 2 to PUB reference AGENT-BILL'});assert.equal(bill.status,200);assert.equal(bill.data.actions[0].type,'draft_payment');
   const pending=await post(client,'assistant',{message:'Transfer SGD 25'});
   const balance=await post(client,'assistant',{message:'What balance is available to me?',previousRunId:pending.data.runId});

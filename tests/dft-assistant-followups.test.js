@@ -19,6 +19,15 @@ test('Compatible read conversions retain their date window and cannot discard se
  assert.equal(response.compatibleEnquiry('get_finance_report',{...report,tool:'get_company_activity',arguments:{company:'Harbour Supplies'}}),null);
 });
 
+test('Explanatory and deferred payment questions cannot trigger the explicit-draft requirement',()=>{
+ const intent={mode:'general_banking',requiresResearch:false,requiredTools:[]};
+ for(const message of ['Tell me how to prepare a transfer.','Show me how to prepare a payment.','Walk me through how to create a transfer.','Do not prepare a transfer draft.']){
+  assert.equal(response.actionRequested(message,{action:'draft',legacy:true}),false,message);
+  assert.equal(require('../banking/agents/evidence').relevanceIssue(message,[],intent),null,message);
+ }
+ for(const [message,tool] of [['Create a bar chart of my bill payments.','get_company_activity'],['Prepare a finance report of my bill payments.','get_finance_report']])assert.equal(require('../banking/agents/evidence').relevanceIssue(message,[{tool}],{mode:'banking_evidence',requiresResearch:false,requiredTools:[tool]}),null,message);
+});
+
 test('Changing a receipt company replaces its exact filter without discarding dates or description filters',()=>{
  const previous={tool:'search_transactions',arguments:{q:'Harbour Supplies',counterparty:'Harbour Supplies',externalOnly:'true',dateBasis:'activity',status:'completed'},period:{from:'2026-10-01',to:'2026-10-31'}};
  const changed=response.resolveEnquiry('search_transactions',{reusePrevious:true,company:'Other Company'},'Now show Other Company for the same dates.',previous,{now});
@@ -34,6 +43,15 @@ test('Changing a receipt company replaces its exact filter without discarding da
  const retained=response.resolveEnquiry('search_transactions',{reusePrevious:true,company:'Other Company'},'Other Company instead.',{...previous,arguments:{...previous.arguments,q:'invoice'}},{now});
  assert.equal(retained.args.q,'invoice');assert.equal(retained.args.counterparty,'Other Company');
  assert.throws(()=>response.resolveEnquiry('search_transactions',{reusePrevious:true,company:'Unrequested Company'},'Only invoices.',previous,{now}),e=>e.status===400);
+ const all=response.resolveEnquiry('search_transactions',{reusePrevious:true,company:''},'Include all companies, keeping the dates.',previous,{now});
+ assert.equal(all.args.counterparty,undefined);assert.equal(all.args.q,undefined);assert.equal(all.args.company,undefined);assert.equal(all.args.status,'completed');
+ const descriptions=response.resolveEnquiry('search_transactions',{reusePrevious:true,company:''},'Include all companies, keeping the invoice filter.',{...previous,arguments:{...previous.arguments,q:'invoice'}},{now});
+ assert.equal(descriptions.args.counterparty,undefined);assert.equal(descriptions.args.q,'invoice');
+ const allChart=response.resolveEnquiry('get_company_activity',{reusePrevious:true,company:''},'Compare all companies for the same period.',{tool:'get_company_activity',arguments:{company:'Harbour Supplies'},period:previous.period},{now});
+ assert.equal(allChart.args.company,undefined);assert.deepEqual(require('../banking/assistant-period').requestedPeriod(allChart.message,{now}),previous.period);
+ const omitted=response.resolveEnquiry('search_transactions',{company:''},'Include all companies, keeping the same dates.',previous,{now});
+ assert.equal(omitted.args.counterparty,undefined);assert.equal(omitted.args.status,'completed');assert.deepEqual(require('../banking/assistant-period').requestedPeriod(omitted.message,{now}),previous.period);
+ assert.throws(()=>response.resolveEnquiry('get_company_activity',{},'Include all companies, keeping the same dates.',previous,{now}),e=>e.status===400);
 });
 
 test('Saved chart positions use the displayed order and cannot select deleted or conflicting views',()=>{
@@ -179,10 +197,16 @@ pg('A chart receipt follow-up keeps exact company, external scope and settlement
  const switchedParams=new URLSearchParams(switched.actions.find(a=>a.page==='activity').filters);
  const switchedActivity=await client.request('/api/transactions?'+switchedParams);assert.deepEqual(switchedActivity.data.transactions.map(t=>t.id),[nearMatch]);
  const switchedExport=await client.request('/api/transactions/export?'+switchedParams,{responseType:'text'});assert.ok(switchedExport.data.includes(nearMatch));assert.ok(!switchedExport.data.includes(wanted));
+ selection.args={reusePrevious:true,company:''};
+ const allCompanies=await agents.execute(user,'assistant',{message:'Include all companies, keeping the dates.',previousRunId:switched.runId});
+ const allSearch=(await agents.detail(user,allCompanies.runId)).steps[0].result;assert.equal(allSearch.filters.counterparty,undefined);assert.equal(allSearch.total,2);assert.deepEqual(allSearch.period,search.period);
  const saveMessage='Save that earlier chart as "Original supplier view".';
  selection={name:'save_company_dashboard',args:{title:'Original supplier view',requestQuote:saveMessage}};
  const saved=await agents.execute(user,'assistant',{message:saveMessage,previousRunId:switched.runId}),savedView=(await agents.detail(user,saved.runId)).steps[0].result.view;
  assert.equal(savedView.definition.company,'Harbour Supplies');assert.deepEqual(savedView.definition.period,{kind:'fixed',from:'2026-10-01',to:'2026-10-31'});
+ selection={name:'get_company_activity',args:{reusePrevious:true,company:''}};
+ const allChart=await agents.execute(user,'assistant',{message:'Now chart all companies for the same period.',previousRunId:saved.runId});
+ assert.equal(allChart.companyDashboard.data.scopeType,'all');assert.equal(allChart.companyDashboard.data.period.from,'2026-10-01');assert.equal(allChart.companyDashboard.data.period.to,'2026-10-31');
 });
 
 pg('Payment review forms preserve reordered owned accounts and label-only references without financial writes',async t=>{
@@ -203,6 +227,55 @@ pg('Payment review forms preserve reordered owned accounts and label-only refere
   if(kind==='transfer')assert.equal(draft.toAccountNumber,own[0].number);else{assert.equal(draft.reference,'MONTHLY-2026');assert.equal(draft.scheduledAt,undefined);assert.equal(draft.frequency,undefined);}
  }
  assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);assert.deepEqual((await f.db.query('SELECT count(*) FROM scheduled_payments')).rows,schedules);
+});
+
+pg('Invalid or conflicting user draft details produce a useful clarification without a failed request or financial action',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db),before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;
+ for(const message of [
+  'Prepare a transfer of SGD 5 or SGD 50 to 1020002001.',
+  'Prepare a transfer of USD 5 to 1020002001.',
+  'Prepare a transfer of SGD 5 from Unknown account to 1020002001.',
+  'Schedule a transfer of SGD 5 to 1020002001 at 2026-02-30T01:00:00Z once.'
+ ]){
+  const agents=createAgents({db:f.db,now,model:provider(async messages=>{
+   const steps=messages.filter(m=>m.role==='tool');if(!steps.length)return call('get_payment_sources');
+   if(steps.length===1)return call('prepare_payment_draft',{kind:/^Schedule/.test(message)?'schedule':'transfer',requestQuote:message});
+   return reply('prepare_payment_draft','Please repeat the full payment request with the corrected details shown below [E2].');
+  })});
+  const result=await agents.execute(user,'assistant',{message});assert.equal(result.clarification,true);assert.equal(result.narrativeWithheld,undefined);assert.equal(result.actions.some(a=>a.type.startsWith('draft_')),false);
+  const detail=await agents.detail(user,result.runId);assert.equal(detail.status,'completed');assert.equal(detail.steps.at(-1).result.needsClarification,true);
+ }
+ assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);
+});
+
+pg('A model plan cannot discard a retained receipt description and reporting window by switching to an incompatible chart',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db);let repairs=0;
+ const agents=createAgents({db:f.db,now,model:provider(async messages=>{
+  const message=messages.find(m=>m.role==='user').content,steps=messages.filter(m=>m.role==='tool');
+  if(steps.length)return reply('search_transactions');
+  if(message.startsWith('Find invoice'))return call('search_transactions',{company:'Harbour Supplies Pte. Ltd.',q:'invoice'});
+  if(!messages.some(m=>m.content?.includes('Its filters cannot be represented'))){return call('get_company_activity',{});}
+  repairs++;return call('search_transactions',{company:'',reusePrevious:true});
+ })});
+ const first=await agents.execute(user,'assistant',{message:'Find invoice receipts with Harbour Supplies Pte. Ltd. for the last 30 days.'});
+ const previous=(await agents.detail(user,first.runId)).steps[0].result;
+ const next=await agents.execute(user,'assistant',{message:'Include all companies, keeping the invoice filter and the same dates.',previousRunId:first.runId});
+ assert.equal(repairs,1);assert.equal(next.clarification,undefined);assert.equal(next.narrativeWithheld,undefined);assert.deepEqual(next.steps.map(s=>s.tool),['search_transactions']);
+ const result=(await agents.detail(user,next.runId)).steps[0].result;assert.equal(result.filters.q,'invoice');assert.equal(result.filters.counterparty,undefined);assert.deepEqual(result.period,previous.period);
+});
+
+pg('Draft requests require actual field validation instead of a model-invented account mismatch',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db);let calls=0;
+ const message='Prepare a transfer of SGD 5 or SGD 50 to 1020001001 using Liquidity reserve.';
+ const agents=createAgents({db:f.db,now,model:provider(async messages=>{
+  calls++;
+  if(calls===1)return call('get_payment_sources');
+  if(calls===2)return reply('get_payment_sources','Please confirm the intended destination because it differs from the reserve account [E1].');
+  if(calls===3){assert.match(messages.at(-1).content,/server validation/);return call('prepare_payment_draft',{kind:'transfer',requestQuote:message});}
+  return reply('prepare_payment_draft','The request gives two possible amounts. Please specify the intended amount and repeat the full request [E2].');
+ })});
+ const result=await agents.execute(user,'assistant',{message});assert.equal(calls,4);assert.equal(result.clarification,true);assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(result.actions.length,0);
+ assert.deepEqual((await agents.detail(user,result.runId)).steps.at(-1).result.inputIssue,{field:'amount',count:2});assert.doesNotMatch(result.reply,/destination because/);
 });
 
 pg('Completed funding checks support amount and deadline what-ifs without creating drafts or changing balances',async t=>{

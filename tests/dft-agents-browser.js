@@ -81,7 +81,7 @@ test('Assistant review actions carry the selected reserve and reordered recipien
   const message=messages.find(m=>m.role==='user').content,steps=messages.filter(m=>m.role==='tool');
   if(!steps.length)return {tool_calls:[{function:{name:'get_payment_sources',arguments:{}}}]};
   if(steps.length===1)return {tool_calls:[{function:{name:'prepare_payment_draft',arguments:{kind:/PUB/.test(message)?'bill':'transfer',requestQuote:message}}}]};
-  return {content:'The payment form is ready for review and separate authorization [E2].'};
+  return {content:JSON.parse(steps.at(-1).content).data.needsClarification?'Please repeat the full payment request with the corrected details shown below [E2].':'The payment form is ready for review and separate authorization [E2].'};
  }};
  const {f,page}=await open(t,1280,'alex@greenlink.demo',{agentModel}),reserve=(await f.db.query("SELECT id::text FROM accounts WHERE number='1020001002'")).rows[0];
  const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,schedules=(await f.db.query('SELECT count(*) FROM scheduled_payments')).rows;
@@ -96,6 +96,11 @@ test('Assistant review actions carry the selected reserve and reordered recipien
  assert.equal(await page.evaluate('document.querySelector("#toAccountNumber").value'),'1020001001');
  await review('Prepare a PUB bill of SGD 5 using Liquidity reserve reference MONTHLY-2026','/payments');
  assert.equal(await page.evaluate('document.querySelector("#reference").value'),'MONTHLY-2026');assert.equal(await page.evaluate('document.querySelector("#billerId").value'),'pub');
+ await visit(page,f.baseUrl,'/assistant');const count=await page.evaluate('document.querySelectorAll(".from-assistant").length');
+ await page.fill('#assistant-message','Prepare a transfer of SGD 5 or SGD 50 to Operating savings using Liquidity reserve.');await page.click('#assistant-form button[type=submit]');
+ await page.waitFor('document.querySelectorAll(".from-assistant").length>'+count+' && document.querySelector("#assistant-form").getAttribute("aria-busy")==="false"');
+ assert.match(await page.evaluate('document.querySelector(".from-assistant:last-child").textContent'),/corrected details/);
+ assert.equal(await page.evaluate('document.querySelector("#assistant-error").textContent'),'');assert.equal(await page.evaluate('document.querySelectorAll(".from-assistant:last-child [data-assistant-action]").length'),0);
  assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);assert.deepEqual((await f.db.query('SELECT count(*) FROM scheduled_payments')).rows,schedules);assert.deepEqual(page.errors,[]);
 });
 

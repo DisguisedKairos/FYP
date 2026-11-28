@@ -10,6 +10,14 @@ const model = chat => ({ mode: 'openai', inspect: async () => ({ available: true
 const tool = (name, args = {}) => ({ role: 'assistant', content: '', tool_calls: [{ function: { name, arguments: args } }] });
 const evidence = [{ id: 'E1' }];
 const context = (report, results = []) => ({ report, options: { evidence, results, requireCitations: true } });
+
+test('Verified input-choice counts support clarification but cannot bypass bank facts, incorrect counts or currencies',()=>{
+ const value={needsClarification:true,complete:false,inputIssue:{field:'amount',count:2}},options={evidence,requireCitations:true,results:[{tool:'prepare_payment_draft',value}]};
+ for(const text of ['The request gives two possible amounts. Please specify the intended amount [E1].','There are 2 different payment amounts in the request [E1].'])assert.equal(narrativeIssue(text,null,options),null,text);
+ for(const text of ['The request gives three possible amounts [E1].','You have two accounts [E1].','The balance is two dollars [E1].','The request gives two possible amounts, and the balance is SGD 20 [E1].','SGD two possible amounts [E1].'])assert.ok(narrativeIssue(text,null,options),text);
+ assert.ok(narrativeIssue('GBP two possible amounts [E1].',null,options));
+ assert.ok(narrativeIssue('The request gives two possible amounts [E1].',null,{...options,results:[{tool:'prepare_payment_draft',value:{...value,needsClarification:false}}]}));
+});
 async function actor(db, email = 'jamie@greenlink.demo') { return (await db.query('SELECT id,role,auth_version FROM users WHERE email=$1', [email])).rows[0]; }
 async function balances(db) { return (await db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows; }
 

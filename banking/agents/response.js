@@ -74,7 +74,7 @@ function actionRequested(message,{action,requestQuote,legacy=false}={}){
  const text=normalized(message);
  // These are vetoes for explanatory or explicitly deferred requests, not a
  // vocabulary that an affirmative request has to match.
- const explanation=/^(?:(?:please|can you|could you|would you)\s+)*(?:explain\b|tell me how\b|how\s+(?:do|can|should|would|to)\b|what happens\b|why\b)/i.test(text);
+ const explanation=/^(?:(?:please|can you|could you|would you)\s+)*(?:explain\b|tell me how\b|show me how\b|walk me through\b|how\s+(?:do|can|should|would|to)\b|what happens\b|why\b)/i.test(text);
  const verbs=action==='save'?'save|saving|bookmark|keep|keeping|add|pin|store|hang on':action==='review'?'flag|review|investigate|request|check|open':'prepare|create|draft|make|set up|put together';
  const denied=new RegExp('\\b(?:do not|don\'t|dont|never|without)\\s+(?:\\w+\\s+){0,2}(?:'+verbs+')\\b','i').test(text)||/\bnot (?:now|yet|today)\b/.test(text);
  if(explanation||denied)return false;
@@ -98,6 +98,8 @@ function savedOptions(message,args,defaults){
  return options;
 }
 const FILTERED_READS=['get_accounts','search_transactions','get_finance_report','get_company_activity'];
+const PERIOD_REFERENCE=/\b(?:(?:the same|those|these|same|original|selected|shown|existing)\s+(?:dates?|date range|period|range)|(?:the|that)\s+(?:dates|date range|period|range))\b/gi;
+function retainsPeriod(message,previous){return Boolean(previous?.period&&new RegExp(PERIOD_REFERENCE.source,'i').test(message));}
 function enquiryFor(tool,value){
  if(!FILTERED_READS.includes(tool)||!value||value.needsClarification||value.status&&value.status!=='ready')return null;
  const args={};
@@ -136,11 +138,19 @@ function requestedSavedDashboard(message,listed,previous=[]){
  return named[0]||selected||sole;
 }
 function resolveEnquiry(tool,args,message,previous,{now=Date.now}={}){
- const {reusePrevious,...current}=args;
+ const {reusePrevious:requestedReuse,...current}=args;
+ const reusePrevious=requestedReuse||FILTERED_READS.includes(tool)&&retainsPeriod(message,previous);
  const compatible=reusePrevious?compatibleEnquiry(tool,previous):null;
  if(reusePrevious&&!compatible)throw new HttpError(400,'Retrieve a compatible account report, transaction search or company chart before referring to its filters.');
  const resolved={...compatible?.arguments,...current};
- if(tool==='search_transactions'&&current.company!==undefined){
+ if(['get_company_activity','search_transactions'].includes(tool)&&current.company===''){
+  const old=compatible?.arguments||{};
+  if(tool==='search_transactions'){
+   if(current.q===undefined&&old.counterparty&&normalized(old.q||'')===normalized(old.counterparty))delete resolved.q;
+   delete resolved.counterparty;
+  }
+  delete resolved.company;
+ }else if(tool==='search_transactions'&&current.company!==undefined){
   const company=normalized(current.company),old=compatible?.arguments||{};
   if(!company||!normalized(message).includes(company)&&company!==normalized(old.counterparty||''))throw new HttpError(400,'Use a company name from your message or the previous receipt enquiry.');
   // Company scope and free-text search are independent. Replacing a company
@@ -152,9 +162,9 @@ function resolveEnquiry(tool,args,message,previous,{now=Date.now}={}){
  if(!reusePrevious)return {args:resolved,message};
  // These phrases refer to a bound period, not an unfilled date field. Keep
  // every explicit new date intact, including invalid dates needing correction.
- if(compatible.period)message=message.replace(/\b(?:(?:the same|those|these|same|original|selected|shown|existing)\s+(?:dates?|date range|period|range)|(?:the|that)\s+(?:dates|date range|period|range))\b/gi,'the reporting window');
+ if(compatible.period)message=message.replace(PERIOD_REFERENCE,'the reporting window');
  let period;try{period=require('../assistant-period').requestedPeriod(message,{now});}catch{return {args:resolved,message,boundCompany:previous.arguments?.company,resumed:true};}
  const readMessage=!period.from&&compatible.period?message+'\nFor the period '+compatible.period.from+' to '+compatible.period.to:message;
  return {args:resolved,message:readMessage,boundCompany:previous.arguments?.company,resumed:true};
 }
-module.exports={INSTRUCTIONS:INSTRUCTIONS+' '+SCOPE_INSTRUCTIONS+' '+CHART_LABEL_INSTRUCTIONS,format,narrativeFormat,parse,parseNarrative,issue,readContext,toolEvidence,actionRequested,savedOptions,enquiryFor,resolveEnquiry,compatibleEnquiry,requestedSavedDashboard,FILTERED_READS};
+module.exports={INSTRUCTIONS:INSTRUCTIONS+' '+SCOPE_INSTRUCTIONS+' '+CHART_LABEL_INSTRUCTIONS,format,narrativeFormat,parse,parseNarrative,issue,readContext,toolEvidence,actionRequested,savedOptions,enquiryFor,resolveEnquiry,compatibleEnquiry,retainsPeriod,requestedSavedDashboard,FILTERED_READS};

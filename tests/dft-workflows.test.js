@@ -142,6 +142,29 @@ pgTest('DFT monthly recurrence preserves the original day through short months',
   assert.equal(await f.balance(), 99800);
 });
 
+test('Monthly recurrence uses the original Singapore day before and after short and leap months',()=>{
+ for(const [anchor,next,expected] of [
+  ['2027-01-30T16:30:00Z','2027-01-30T16:30:00Z','2027-02-27T16:30:00.000Z'],
+  ['2027-01-30T16:30:00Z','2027-02-27T16:30:00Z','2027-03-30T16:30:00.000Z'],
+  ['2028-01-30T16:30:00Z','2028-01-30T16:30:00Z','2028-02-28T16:30:00.000Z'],
+  ['2027-07-31T16:00:00Z','2027-07-31T16:00:00Z','2027-08-31T16:00:00.000Z'],
+  ['2027-12-30T16:30:00Z','2027-12-30T16:30:00Z','2028-01-30T16:30:00.000Z']
+ ])assert.equal(workflows.nextOccurrence({frequency:'monthly',scheduled_at:anchor,next_run_at:next}),expected);
+});
+
+pgTest('Early-morning monthly schedules agree across funding projections and actual settlement dates',async t=>{
+ const f=await setup(t);f.setTime('2027-01-30T00:00:00Z');
+ await f.create({frequency:'monthly',scheduledAt:'2027-01-30T16:30:00Z',amount:'1.00'});
+ const projection=await require('../banking/agents/reports').liquidity(f.db,f.owner,{days:35,now:f.now});
+ assert.deepEqual(projection.occurrences.map(o=>o.dueAt),['2027-01-30T16:30:00.000Z','2027-02-27T16:30:00.000Z']);
+ const planning=await require('../banking/payment-planning').assess(f.db,f.owner,'Can I pay SGD 1 from '+f.source.number+' by 2027-02-28?',{now:f.now});
+ assert.equal(planning.paymentReadiness.complete,true);assert.equal(planning.paymentReadiness.scheduledOutgoingCents,200);
+ for(const [date,next] of [['2027-01-30T16:30:00Z','2027-02-27T16:30:00.000Z'],['2027-02-27T16:30:00Z','2027-03-30T16:30:00.000Z']]){
+  f.setTime(date);await f.tick();assert.equal((await workflows.listSchedules(f.db,f.owner))[0].nextRunAt,next);
+ }
+ assert.equal(await f.balance(),99800);
+});
+
 pgTest('DFT notification delivery rollback retains pending events for a later retry', async t => {
   const f = await setup(t); await f.create();
   await f.db.query('ALTER TABLE notifications ADD CONSTRAINT forced_consumer_failure CHECK(false) NOT VALID');

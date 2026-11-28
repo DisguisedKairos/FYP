@@ -61,7 +61,16 @@ async function cancelSchedule(db,user,id,{now=Date.now}={}){
     return scheduleView(client,updated);
   });
 }
-function nextOccurrence(row){if(row.frequency==='once')return null;const date=new Date(row.next_run_at);if(row.frequency==='weekly')date.setUTCDate(date.getUTCDate()+7);else{const anchor=new Date(row.scheduled_at).getUTCDate();date.setUTCDate(1);date.setUTCMonth(date.getUTCMonth()+1);date.setUTCDate(Math.min(anchor,new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate()));}return date.toISOString();}
+function nextOccurrence(row){
+  if(row.frequency==='once')return null;
+  if(row.frequency==='weekly')return new Date(new Date(row.next_run_at).getTime()+7*86400000).toISOString();
+  // Monthly instructions follow the Singapore calendar shown in the form.
+  // UTC dates differ for local times before 08:00, including month boundaries.
+  const offset=8*3600000,date=new Date(new Date(row.next_run_at).getTime()+offset),anchor=new Date(new Date(row.scheduled_at).getTime()+offset).getUTCDate();
+  date.setUTCDate(1);date.setUTCMonth(date.getUTCMonth()+1);
+  date.setUTCDate(Math.min(anchor,new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate()));
+  return new Date(date.getTime()-offset).toISOString();
+}
 async function runDue(db,{riskClient,now=Date.now,maxAttempts=5}={}){
   const owner=randomUUID(),seen=[],deadline=Date.now()+50000;
   // Lease only the instruction about to run. Waiting in a batch must never

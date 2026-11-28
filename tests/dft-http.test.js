@@ -7,6 +7,18 @@ const {fixture,totalBalance,accountNamed,modelStub} = require('./dft-helpers');
 const pgTest = (name,work) => test(name,{skip:!process.env.TEST_DATABASE_URL && 'TEST_DATABASE_URL required.'},work);
 const transfer = (main,changes={}) => ({fromAccountId:main.id,toAccountNumber:'1020002001',amount:'1.25',description:'HTTP regression',requestId:randomUUID(),...changes});
 
+pgTest('An owned destination account cannot close while an active internal scheduled instruction depends on it',async t=>{
+ const f=await fixture(t),client=f.client();await client.login();
+ const create=async name=>{const r=await client.request('/api/accounts',{method:'POST',body:{name}});assert.equal(r.status,201);return r.data.account;};
+ const source=await create('Scheduled source'),target=await create('Scheduled destination');
+ const created=await client.request('/api/scheduled-payments',{method:'POST',body:{type:'transfer',fromAccountId:source.id,toAccountNumber:target.number,amount:'1.00',scheduledAt:new Date(Date.now()+600000).toISOString(),frequency:'monthly',requestId:randomUUID()}});
+ assert.equal(created.status,201,JSON.stringify(created.data));
+ const blocked=await client.request('/api/accounts/'+target.id,{method:'DELETE'});assert.equal(blocked.status,409);assert.match(blocked.data.error,/Cancel active instructions/);
+ assert.equal((await f.db.query('SELECT status FROM accounts WHERE id=$1',[target.id])).rows[0].status,'active');
+ assert.equal((await client.request('/api/scheduled-payments/'+created.data.schedule.id,{method:'DELETE'})).status,200);
+ const closed=await client.request('/api/accounts/'+target.id,{method:'DELETE'});assert.equal(closed.status,200);assert.equal(closed.data.account.status,'closed');
+});
+
 pgTest('DFT sample sign-in is advertised only for an unchanged explicitly seeded identity',async t=>{
   const f=await fixture(t,{seed:false}),client=f.client();
   assert.equal((await client.session()).data.demoAvailable,false);

@@ -83,3 +83,16 @@ test('Biller names match complete names outside reference fields and ambiguous c
  assert.equal(parse('Prepare a PUB bill of SGD 5 reference INV-1').billerId,'pub');
  assert.throws(()=>extractDraft('Prepare a bill of SGD 5 to PUB or Singtel reference INV-1',{},accounts,[{id:'pub',name:'PUB'},{id:'singtel',name:'Singtel'}]),e=>e.status===400);
 });
+
+test('Conflicting amounts, currencies, recurrences and explicit dates cannot silently select the first instruction',()=>{
+ for(const text of [
+  'Prepare a transfer of SGD 5 or SGD 50 to 1088800201',
+  'Prepare a transfer of SGD 5 to 1088800201 weekly or monthly starting tomorrow',
+  'Schedule a transfer of SGD 5 to 1088800201 on 2026-10-25T01:00:00Z or 2026-10-26T01:00:00Z once',
+  'Prepare a transfer of USD 5 to 1088800201',
+  'Prepare a transfer of SGD 5 or EUR 50 to 1088800201'
+ ])assert.throws(()=>parse(text),e=>e.status===400,text);
+ assert.equal(parse('Prepare a transfer of SGD 5 to 1088800201; the amount is SGD 5').amount,'5');
+ assert.equal(parse('Schedule SGD 5 to 1088800201 at 2026-10-25T01:00:00Z, repeating 2026-10-25T01:00:00.000Z once').scheduledAt,'2026-10-25T01:00:00Z');
+ assert.equal(parse('Prepare a PUB bill of SGD 5 reference "SGD 50 MONTHLY"').kind,'bill');
+});

@@ -38,6 +38,11 @@ function assistantParagraphs(text){
     .map(paragraph=>paragraph.replace(/^\s{0,3}(?:#{1,6}\s+|[-*+\u2022]\s+|\d+[.)]\s+)/gm,'').replace(/\s+/g,' ').trim()).filter(Boolean);
   return paragraphs.length>1?paragraphs[0]+'\n\n'+paragraphs.slice(1).join(' '):paragraphs[0]||'';
 }
+function draftDetails(error){
+  if(error.status!==400)throw error;
+  const issue=error.inputIssue,inputIssue=issue&&['amount','frequency','date'].includes(issue.field)&&Number.isSafeInteger(issue.count)&&issue.count>=2?{field:issue.field,count:issue.count}:undefined;
+  return {complete:false,needsClarification:true,...(inputIssue?{inputIssue}:{}),draft:null,missing:[error.message,'Repeat the full payment request with the corrected details.'],warnings:[],fundingWarnings:[],requiresAuthorization:true,actions:[]};
+}
 function sameDashboardDefinition(left,right){
   if(!left || !right)return false;
   const name=value=>value.trim().replace(/\s+/g,' ').toLowerCase(),a=left.period,b=right.period;
@@ -60,12 +65,12 @@ const properties = {
   list_saved_dashboards:{},
   open_saved_dashboard:{viewId:{type:'string',description:'Exact saved view id returned by list_saved_dashboards in this run.'}},
   save_company_dashboard:{title:{type:'string',description:'Optional title supplied in the current message; copy its words, never invent a name.'},refreshCadence:{type:'string',enum:['manual','weekly'],description:'Set only when the user requests a refresh cadence. Interpret the meaning: wanting to revisit weekly alone does not request automatic refreshing.'}},
-  get_company_activity:{company:{type:'string',description:'Company or biller name as written by the user. Never infer a different company.'},chartType:{type:'string',enum:['bar','line','table'],description:'Optional requested display style, interpreted by meaning: columns/vertical bars compare values using bar; a line shows a trajectory; a table lists values. Omit when no style was requested to keep the preference.'}},
+  get_company_activity:{company:{type:'string',description:'Company or biller name as written by the user. Never infer a different company. For an explicit all-company follow-up, use company as an empty string with reusePrevious=true to clear the old company while keeping its dates.'},chartType:{type:'string',enum:['bar','line','table'],description:'Optional requested display style, interpreted by meaning: columns/vertical bars compare values using bar; a line shows a trajectory; a table lists values. Omit when no style was requested to keep the preference.'}},
   get_daily_market_context:{},
   analyze_market_transactions:{transactionId:{type:'string'}},
   flag_transaction_for_review:{transactionId:{type:'string'},signalCode:{type:'string'}},
   get_accounts:{},get_payment_sources:{},get_schedules:{},reconcile_accounts:{},
-  search_transactions:{q:{type:'string',description:'Optional explicit description, reference or company search text. For a description follow-up, use a short distinguishing term or a phrase copied from retrieved receipt descriptions. Avoid copying an unverified pluralized category as an exact phrase: invoice can find invoice settlement, whereas invoice settlements would not match the singular label. Invoice settlements are not necessarily bill payments. Do not add a type or status just because the description mentions invoices, settlements or payments.'},company:{type:'string',description:'Optional exact recorded counterparty name for company scope. Use this, rather than q alone, when changing the company of a previous chart/receipt enquiry with reusePrevious=true. Copy the name from this user message or retain the previous bound company; never invent a name. q independently narrows descriptions/references within that company.'},accountId:{type:'string',description:'Optional exact owned account ID, not its account number. Retrieve get_accounts if an ID is needed.'},status:{type:'string',enum:['completed','pending_review','rejected','all'],description:'Omit unless a lifecycle status restriction was requested. Awaiting approval/review is pending_review; turned down is rejected. Direction words such as received, incoming, outgoing or money leaving do not request completed status. Use all only when explicitly clearing a previous status filter.'},type:{type:'string',enum:['transfer','bill','incoming','outgoing','all'],description:'Omit unless an activity type or direction restriction was requested. Generic payments includes both transfers and bills, so never infer transfer-only from payment(s). Money received is incoming, money leaving is outgoing, and bill means the supported-biller payment type in this app only. Commercial invoice settlements can be incoming credits or transfers; a description containing invoice does not request type bill. Use all only when explicitly clearing a previous type filter.'}},
+  search_transactions:{q:{type:'string',description:'Optional explicit description, reference or company search text. For a description follow-up, use a short distinguishing term or a phrase copied from retrieved receipt descriptions. Avoid copying an unverified pluralized category as an exact phrase: invoice can find invoice settlement, whereas invoice settlements would not match the singular label. Invoice settlements are not necessarily bill payments. Do not add a type or status just because the description mentions invoices, settlements or payments.'},company:{type:'string',description:'Optional exact recorded counterparty name for company scope. Use this, rather than q alone, when changing the company of a previous chart/receipt enquiry with reusePrevious=true. Copy the name from this user message or retain the previous bound company; never invent a name. q independently narrows descriptions/references within that company. Use an empty company string only when the user explicitly requests all companies or removal of the company filter; this retains dates and other search filters.'},accountId:{type:'string',description:'Optional exact owned account ID, not its account number. Retrieve get_accounts if an ID is needed.'},status:{type:'string',enum:['completed','pending_review','rejected','all'],description:'Omit unless a lifecycle status restriction was requested. Awaiting approval/review is pending_review; turned down is rejected. Direction words such as received, incoming, outgoing or money leaving do not request completed status. Use all only when explicitly clearing a previous status filter.'},type:{type:'string',enum:['transfer','bill','incoming','outgoing','all'],description:'Omit unless an activity type or direction restriction was requested. Generic payments includes both transfers and bills, so never infer transfer-only from payment(s). Money received is incoming, money leaving is outgoing, and bill means the supported-biller payment type in this app only. Commercial invoice settlements can be incoming credits or transfers; a description containing invoice does not request type bill. Use all only when explicitly clearing a previous type filter.'}},
   project_liquidity:{days:{type:'integer'}},
   investigate_transaction:{transactionId:{type:'string'}},get_related_payments:{transactionId:{type:'string'},sameRecipient:{type:'boolean',description:'True when comparing earlier payments to the same recipient/payee/company; false only for all recipients on the source account. Interpret the requested scope rather than filtering a bounded mixed list in prose.'}},
   simulate_rule:{ruleId:{type:'string',enum:['high_value','new_payee','velocity','balance_utilization','daily_limit'],description:'Canonical rule ID: high_value (payment amount), new_payee (new recipient amount), velocity (recent payment count), balance_utilization (balance percentage), daily_limit (daily outgoing amount).'},threshold:{type:'number',exclusiveMinimum:0,description:'SGD for amount rules, whole payment count for velocity, or percentage up to 100 for balance_utilization.'},enabled:{type:'boolean'},action:{type:'string',enum:['review','block']},days:{type:'integer',minimum:1,maximum:90}},
@@ -99,7 +104,7 @@ const descriptions = {
   get_accounts:'Read current owned balances, or historical opening and closing balances when the question supplies a past date range. Dates come only from the message. Current balance is not historical closing balance. Otherwise returns active accounts and available balances, plus a read-only default 30-day scheduled-payment funding check. Use for balance or low-funds enquiries. Returned fundingCheck warnings must be highlighted. No fixed low-balance threshold or payment execution. For a specific upcoming planning period, use project_liquidity.',
   get_payment_sources:'Read current owned payment-source accounts and available funds before preparing any payment review form. This is a source list, not a recipient directory: a destination absent from this list is not evidence that it is missing or invalid. Recipient details need verification in the banking form. This always reads current funds, even when the proposed schedule is for a future date; it is not a historical balance enquiry. No arguments, no payment execution. Use this before prepare_payment_draft.',
   get_schedules:'Read up to 50 of the signed-in operator\'s scheduled instructions. No execution or cancellation.',
-  search_transactions:'Retrieve individual owned receipt records and matching totals. Use for itemized money movements, individual entries or what happened in an account; the user need not say transaction or history. This is distinct from an aggregate finance report or chart. The date range is parsed by the server from the current message. q is only an explicit company, description or reference term, never dates, lifecycle status, activity type, generic money-movement words or the whole question. Apply status and type as independent filters by meaning, rather than filtering a bounded recent list in prose. Never add an unrequested restriction: payments alone does not mean transfers only, and incoming/outgoing does not imply completed status. For a related follow-up use reusePrevious=true to retain the company/account/period and change only explicitly requested filters; use company to replace the exact counterparty, q to narrow descriptions/references, and all to clear a status or type. Do not put a new company only in q when an earlier exact company filter is bound. Returns complete matching totals and up to 20 receipts, labelled with the exact Singapore date period and truncation. A filtered Activity action shows all matches.',
+  search_transactions:'Retrieve individual owned receipt records and matching totals. Use for itemized money movements, individual entries or what happened in an account; the user need not say transaction or history. This is distinct from an aggregate finance report or chart. The date range is parsed by the server from the current message. q is only an explicit company, description or reference term, never dates, lifecycle status, activity type, generic money-movement words or the whole question. Apply status and type as independent filters by meaning, rather than filtering a bounded recent list in prose. Never add an unrequested restriction: payments alone does not mean transfers only, and incoming/outgoing does not imply completed status. For a related follow-up use reusePrevious=true to retain the company/account/period and change only explicitly requested filters; use company to replace the exact counterparty or an empty company string to clear it, q to narrow descriptions/references, and all to clear a status or type. Do not put a new company only in q when an earlier exact company filter is bound. Returns complete matching totals and up to 20 receipts, labelled with the exact Singapore date period and truncation. A filtered Activity action shows all matches.',
   project_liquidity:'Project owned balances using scheduled occurrences over 1-90 days. Includes draft-only funding suggestions.',
   investigate_transaction:'Bank staff only: inspect a specific outgoing payment, original risk assessment, latest saved monitoring signals and current human investigation status/outcome. Distinguish later findings from the original payment decision.',
   get_related_payments:'Compare up to 20 earlier completed payments before the selected transaction on its source account. Set sameRecipient=true for the same payee/recipient/company; the server filters before limiting results. Set false for all recipients on that source. The response labels its scope and name-only matching limitations. This is a read-only comparison, never a fraud clearance or a payment action.',
@@ -252,31 +257,38 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
       if(['investigate_transaction','get_related_payments','analyze_market_transactions'].includes(name)&&args.transactionId&&previous.lastTransactionEnquiry?.transactionId&&!message.includes(args.transactionId)&&args.transactionId!==previous.lastTransactionEnquiry.transactionId)throw new HttpError(400,'Keep the previously selected transaction for this follow-up, or specify a different transaction ID.');
       if(name==='get_related_payments'&&args.sameRecipient===undefined&&args.transactionId===previous.lastTransactionEnquiry?.transactionId&&typeof previous.lastTransactionEnquiry.sameRecipient==='boolean')args={...args,sameRecipient:previous.lastTransactionEnquiry.sameRecipient};
       if(name==='flag_transaction_for_review'&&newsInsights.requested(message))throw new HttpError(400,'News advice produces chat-only advisory flags. A payment investigation requires a separate, supported fraud-review request.');
+      let draftProblem=null;
       if(kind==='assistant' && name==='prepare_payment_draft'){
         const {requestQuote,...draftArgs}=args;
         const requested=assistantResponse.actionRequested(message,{action:'draft',requestQuote,legacy:DRAFT_INTENT.test(message)||object(previous.pendingDraft)});
         if(!requested)throw new HttpError(400,'Ask for a payment review form before preparing a draft.');
         args=draftArgs;
+        if(args.kind!==undefined&&!['transfer','bill','schedule'].includes(args.kind))throw new HttpError(400,'The model selected an unsupported draft kind.');
         const own=await accounts(acting),billers=(await db.query('SELECT id,name FROM billers')).rows;
         const continuation=object(previous.pendingDraft)&&!requestQuote&&!DRAFT_INTENT.test(message);
-        const expected=extractDraft(message,continuation?previous.pendingDraft:{kind:args.kind},own.accounts,billers,{now});
+        let expected;
+        try{expected=extractDraft(message,continuation?previous.pendingDraft:{kind:args.kind},own.accounts,billers,{now});}
+        catch(error){draftProblem=draftDetails(error);}
         // Models sometimes repeat defaults applied by prepareDraft itself.
         // Accept only those exact defaults; missing amount/payee details and
         // a different source account must never be inferred by the model.
-        const comparable={...expected,fromAccountId:expected.fromAccountId || own.accounts[0]?.id,type:expected.type || (expected.kind==='schedule'?'transfer':expected.kind)};
-        for(const [key,value] of Object.entries(args)){
-          // An explicit future instruction keeps its date even if the planner
-          // labels the form as an immediate transfer or bill.
-          const promoted=key==='kind'&&expected.kind==='schedule'&&expected.type===value&&Boolean(expected.scheduledAt);
-          const matches=promoted|| (key==='amount' && /^\d+(?:\.\d{1,2})?$/.test(value) && expected.amount!==undefined?Number(value)===Number(expected.amount):value===comparable[key]);
-          if(!matches)throw new HttpError(400,'The model draft differs from the details you provided. Use the banking form or clarify the draft.');
+        if(expected){
+          const comparable={...expected,fromAccountId:expected.fromAccountId || own.accounts[0]?.id,type:expected.type || (expected.kind==='schedule'?'transfer':expected.kind)};
+          for(const [key,value] of Object.entries(args)){
+            // An explicit future instruction keeps its date even if the planner
+            // labels the form as an immediate transfer or bill.
+            const promoted=key==='kind'&&expected.kind==='schedule'&&expected.type===value&&Boolean(expected.scheduledAt);
+            const matches=promoted|| (key==='amount' && /^\d+(?:\.\d{1,2})?$/.test(value) && expected.amount!==undefined?Number(value)===Number(expected.amount):value===comparable[key]);
+            if(!matches)throw new HttpError(400,'The model draft differs from the details you provided. Use the banking form or clarify the draft.');
+          }
+          args=expected;
         }
-        args=expected;
       }
       if(name==='project_liquidity'){const days=reports.requestedHorizon(message);if(days!==undefined)args={...args,days};}
       if(++step>8)throw new HttpError(422,'The agent tool-call limit was reached. Narrow the request.');
       let output;
-      if(name==='get_business_profile'){
+      if(draftProblem)output=draftProblem;
+      else if(name==='get_business_profile'){
         output=await companyProfile.analyze(db,acting,{now,months:preferences.trendMonths});
       }else if(name==='assess_counterparty_risk'){
         if(riskEvaluations++)throw new HttpError(422,'Evaluate one bounded counterparty portfolio per request.');
@@ -399,6 +411,8 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
         const {requestQuote,...reviewArgs}=args;args=reviewArgs;
         const analysis=[...results].reverse().find(r=>r.tool==='analyze_market_transactions' && r.value.transactions.some(t=>t.id===args.transactionId))?.value;
         output=await marketRisk.flag(db,acting,{...args,analysis,runId:id,model:model.model,validateSession,now});
+      }else if(name==='prepare_payment_draft'&&kind==='assistant'){
+        try{output=await handlers[name](acting,args);}catch(error){output=draftDetails(error);}
       }else output=await handlers[name](acting,args);
       const readEnquiry=assistantResponse.enquiryFor(name,output);if(readEnquiry)context.lastReadEnquiry=readEnquiry;
       if(name==='investigate_transaction'&&output.transaction?.id)context.lastTransactionEnquiry={transactionId:output.transaction.id};
@@ -410,11 +424,12 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
       if(name==='prepare_payment_draft')context={pendingDraft:output.complete?null:output.draft};
       return output;
     }
+    const explicitDraftRequest=DRAFT_INTENT.test(message)&&assistantResponse.actionRequested(message,{action:'draft',legacy:true});
     const taskIssue=()=>{
       const draftFollowup=previous.pendingDraft && /^(?:SGD\b|S\$|\$|\d{10}$|[-+\d][\d.,eE+-]*$|(?:from|use|to)\b)/i.test(message.trim());
-      const wantsDraft=responseIntent?responseIntent.mode==='banking_evidence'&&responseIntent.requiredTools.includes('prepare_payment_draft'):DRAFT_INTENT.test(message)||draftFollowup;
+      const wantsDraft=draftFollowup||Boolean(responseIntent?.mode==='banking_evidence'&&responseIntent.requiredTools.includes('prepare_payment_draft'))||(responseIntent?results.some(r=>r.tool==='get_payment_sources')&&explicitDraftRequest:explicitDraftRequest);
       const wantsFunds=responseIntent?responseIntent.mode==='banking_evidence'&&responseIntent.requiredTools.includes('check_payment_funds'):/\bafford\b/i.test(message);
-      return !results.some(r=>r.tool==='prepare_payment_draft') && wantsDraft?'Call prepare_payment_draft with kind and a requestQuote for a direct request, or kind only for missing details of a pending draft. Retain the user-supplied values and ask for missing fields. Do not execute anything.':wantsFunds && !results.some(r=>r.tool==='check_payment_funds')?'Call check_payment_funds to assess this proposed payment or ask for its missing amount/source; scheduled coverage alone does not answer affordability.':kind==='assistant'?relevanceIssue(message,results,responseIntent):null;
+      return !results.some(r=>r.tool==='prepare_payment_draft') && wantsDraft?'Call prepare_payment_draft with kind and a requestQuote for a direct request, or kind only for missing details of a pending draft. Let its server validation identify missing, conflicting or invalid input. Current source-account evidence alone cannot diagnose recipient, amount or schedule errors. Do not invent a source/destination mismatch when the user selected different owned source and recipient accounts. Do not execute anything.':wantsFunds && !results.some(r=>r.tool==='check_payment_funds')?'Call check_payment_funds to assess this proposed payment or ask for its missing amount/source; scheduled coverage alone does not answer affordability.':kind==='assistant'?relevanceIssue(message,results,responseIntent):null;
     };
     try{
       let report,reply,clarification=false,generalAnswer=false;
@@ -487,10 +502,11 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
             argumentsFor(name,args);normalized.push({...(raw.id?{id:raw.id}:{}),function:{name,arguments:args}});
           }
           if(normalized.some(c=>!toolNames.includes(c.function.name)))throw new HttpError(403,'This agent tool is outside the permitted task.');
-          const missingReadContext=normalized.find(c=>assistantResponse.FILTERED_READS.includes(c.function.name)&&c.function.arguments.reusePrevious===true&&!assistantResponse.compatibleEnquiry(c.function.name,previous.lastReadEnquiry));
+          const missingReadContext=normalized.find(c=>assistantResponse.FILTERED_READS.includes(c.function.name)&&(c.function.arguments.reusePrevious===true||assistantResponse.retainsPeriod(message,previous.lastReadEnquiry))&&!assistantResponse.compatibleEnquiry(c.function.name,previous.lastReadEnquiry));
           if(missingReadContext&&!readContextRetried&&round<3){
             readContextRetried=true;
-            messages.push({role:'user',content:'No matching previous read filters are available for '+missingReadContext.function.name+'. Correct this plan using the current request. For a self-contained enquiry, omit reusePrevious and use only its explicit filters and dates. For a genuine follow-up whose company, account or report cannot be resolved, ask for the missing details instead of retrieving an unfiltered or different report. Do not infer filters, banking values or authorization from unavailable context.'});
+            const bound=assistantResponse.retainsPeriod(message,previous.lastReadEnquiry);
+            messages.push({role:'user',content:bound?'The requested reporting window is already available in the verified '+previous.lastReadEnquiry.tool+' enquiry. Its filters cannot be represented by '+missingReadContext.function.name+'. Continue with '+previous.lastReadEnquiry.tool+' and reusePrevious=true, changing only the requested filters. A request to include all companies clears company using an empty string; keep independent description/reference filters. Do not draw an unrequested chart, discard filters or ask for dates already supplied. If the user explicitly requests a different output that cannot represent the retained filters, explain the limitation and ask which filters to change.':'No matching previous read filters are available for '+missingReadContext.function.name+'. Correct this plan using the current request. For a self-contained enquiry, omit reusePrevious and use only its explicit filters and dates. For a genuine follow-up whose company, account or report cannot be resolved, ask for the missing details instead of retrieving an unfiltered or different report. Do not infer filters, banking values or authorization from unavailable context.'});
             continue;
           }
           messages.push({role:'assistant',content:'',tool_calls:normalized,...(response.responseItems?{responseItems:response.responseItems}:{})});
