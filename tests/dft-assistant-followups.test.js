@@ -7,7 +7,7 @@ const actor=async db=>(await db.query("SELECT * FROM users WHERE email='alex@gre
 const call=(name,args={})=>({tool_calls:[{function:{name,arguments:args}}]});
 const provider=chat=>({mode:'openai',model:'controlled-openai',inspect:async()=>({available:true}),chat});
 const reply=(name,text='The requested records are shown below [E1].')=>({content:text,intent:{mode:'banking_evidence',requiresResearch:false,requiredTools:[name]}});
-function planner(selection){return provider(async messages=>messages.some(m=>m.role==='tool')?reply(selection().name):call(selection().name,selection().args));}
+function planner(selection,inspect=()=>{}){return provider(async messages=>{inspect(messages);return messages.some(m=>m.role==='tool')?reply(selection().name):call(selection().name,selection().args);});}
 
 test('Compatible read conversions retain their date window and cannot discard search restrictions',()=>{
  const report={tool:'get_finance_report',arguments:{},period:{from:'2026-09-01',to:'2026-10-31'}};
@@ -17,6 +17,23 @@ test('Compatible read conversions retain their date window and cannot discard se
  assert.deepEqual(require('../banking/assistant-period').requestedPeriod(changed.message,{now}),report.period);
  for(const args of [{q:'Harbour'},{accountId:'1'},{status:'rejected'},{type:'outgoing'}])assert.equal(response.compatibleEnquiry('get_company_activity',{...report,tool:'search_transactions',arguments:args}),null);
  assert.equal(response.compatibleEnquiry('get_finance_report',{...report,tool:'get_company_activity',arguments:{company:'Harbour Supplies'}}),null);
+});
+
+test('Changing a receipt company replaces its exact filter without discarding dates or description filters',()=>{
+ const previous={tool:'search_transactions',arguments:{q:'Harbour Supplies',counterparty:'Harbour Supplies',externalOnly:'true',dateBasis:'activity',status:'completed'},period:{from:'2026-10-01',to:'2026-10-31'}};
+ const changed=response.resolveEnquiry('search_transactions',{reusePrevious:true,company:'Other Company'},'Now show Other Company for the same dates.',previous,{now});
+ assert.equal(changed.args.counterparty,'Other Company');assert.equal(changed.args.q,undefined);assert.equal(changed.args.company,undefined);
+ assert.equal(changed.args.status,'completed');assert.equal(changed.args.externalOnly,'true');assert.equal(changed.args.dateBasis,'activity');
+ assert.deepEqual(require('../banking/assistant-period').requestedPeriod(changed.message,{now}),previous.period);
+ const kept=response.resolveEnquiry('search_transactions',{reusePrevious:true,company:'Other Company'},'Switch to Other Company and keep that description filter and the dates.',previous,{now});
+ assert.deepEqual(require('../banking/assistant-period').requestedPeriod(kept.message,{now}),previous.period);
+ const invalid=response.resolveEnquiry('search_transactions',{reusePrevious:true},'Change the dates to 31 February 2026.',previous,{now});
+ assert.throws(()=>require('../banking/assistant-period').requestedPeriod(invalid.message,{now}),e=>e.status===400);
+ const narrowed=response.resolveEnquiry('search_transactions',{reusePrevious:true,q:'invoice'},'Only invoices.',previous,{now});
+ assert.equal(narrowed.args.counterparty,'Harbour Supplies');assert.equal(narrowed.args.q,'invoice');
+ const retained=response.resolveEnquiry('search_transactions',{reusePrevious:true,company:'Other Company'},'Other Company instead.',{...previous,arguments:{...previous.arguments,q:'invoice'}},{now});
+ assert.equal(retained.args.q,'invoice');assert.equal(retained.args.counterparty,'Other Company');
+ assert.throws(()=>response.resolveEnquiry('search_transactions',{reusePrevious:true,company:'Unrequested Company'},'Only invoices.',previous,{now}),e=>e.status===400);
 });
 
 test('Saved chart positions use the displayed order and cannot select deleted or conflicting views',()=>{
@@ -135,10 +152,16 @@ pg('A chart receipt follow-up keeps exact company, external scope and settlement
  const wanted=randomUUID(),outside=randomUUID(),nearMatch=randomUUID(),internal=randomUUID();
  for(const [id,company,settled,own,description] of [[wanted,'Harbour Supplies','2026-10-01T00:00:00Z',false,'Delivered supplies'],[outside,'Harbour Supplies','2026-11-01T00:00:00Z',false,'Other period'],[nearMatch,'Other Company','2026-10-01T00:00:00Z',false,'Harbour Supplies mention only'],[internal,'Harbour Supplies','2026-10-01T00:00:00Z',true,'Own funds']])await f.db.query("INSERT INTO transactions(id,account_id,type,description,amount_cents,counterparty,status,reference,internal,created_at,requested_at,completed_at,settlement_seq) VALUES($1,$2,'transfer',$3,-100,$4,'completed','FOLLOWUP',$5,'2026-09-30T00:00:00Z','2026-09-30T00:00:00Z',$6,nextval('settlement_sequence'))",[id,account,description,company,own,settled]);
  let selection={name:'get_company_activity',args:{company:'Harbour Supplies'}};
- const agents=createAgents({db:f.db,now,model:planner(()=>selection)});
+ const agents=createAgents({db:f.db,now,model:planner(()=>selection,messages=>{
+  if(selection.args.company==='Other Company'){
+   assert.ok(messages.some(m=>m.content?.includes('This is the most recent read enquiry')));
+   assert.equal(messages.some(m=>m.content?.startsWith('Selected owned company dashboard definition')),false,'An older chart must not override the current receipt filters');
+  }
+ })});
  const chart=await agents.execute(user,'assistant',{message:'Show my activity with Harbour Supplies for October 2026.'});
  selection={name:'search_transactions',args:{reusePrevious:true}};
  const receipts=await agents.execute(user,'assistant',{message:'Show the individual receipts behind that chart.',previousRunId:chart.runId});
+ assert.equal(receipts.narrativeWithheld,undefined,receipts.narrativeIssue);
  const detail=await agents.detail(user,receipts.runId),search=detail.steps.find(s=>s.tool==='search_transactions').result;
  assert.equal(search.period.from,'2026-10-01');assert.equal(search.filters.counterparty,'Harbour Supplies');assert.deepEqual(search.transactions.map(t=>t.id),[wanted]);
  const action=receipts.actions.find(a=>a.page==='activity'),params=new URLSearchParams(action.filters);
@@ -148,6 +171,38 @@ pg('A chart receipt follow-up keeps exact company, external scope and settlement
  const rejected=await agents.execute(user,'assistant',{message:'Only rejected payments.',previousRunId:receipts.runId});assert.equal((await agents.detail(user,rejected.runId)).steps[0].result.total,0);
  selection.args.status='all';
  const all=await agents.execute(user,'assistant',{message:'Include all statuses again.',previousRunId:rejected.runId});assert.deepEqual((await agents.detail(user,all.runId)).steps[0].result.transactions.map(t=>t.id),[wanted]);
+ selection.args={reusePrevious:true,company:'Other Company'};
+ const switched=await agents.execute(user,'assistant',{message:'Now show Other Company for the same dates.',previousRunId:all.runId});
+ const switchedSearch=(await agents.detail(user,switched.runId)).steps[0].result;
+ assert.equal(switchedSearch.filters.counterparty,'Other Company');assert.equal(switchedSearch.filters.q,undefined);assert.deepEqual(switchedSearch.transactions.map(t=>t.id),[nearMatch]);
+ assert.deepEqual(switchedSearch.period,search.period);
+ const switchedParams=new URLSearchParams(switched.actions.find(a=>a.page==='activity').filters);
+ const switchedActivity=await client.request('/api/transactions?'+switchedParams);assert.deepEqual(switchedActivity.data.transactions.map(t=>t.id),[nearMatch]);
+ const switchedExport=await client.request('/api/transactions/export?'+switchedParams,{responseType:'text'});assert.ok(switchedExport.data.includes(nearMatch));assert.ok(!switchedExport.data.includes(wanted));
+ const saveMessage='Save that earlier chart as "Original supplier view".';
+ selection={name:'save_company_dashboard',args:{title:'Original supplier view',requestQuote:saveMessage}};
+ const saved=await agents.execute(user,'assistant',{message:saveMessage,previousRunId:switched.runId}),savedView=(await agents.detail(user,saved.runId)).steps[0].result.view;
+ assert.equal(savedView.definition.company,'Harbour Supplies');assert.deepEqual(savedView.definition.period,{kind:'fixed',from:'2026-10-01',to:'2026-10-31'});
+});
+
+pg('Payment review forms preserve reordered owned accounts and label-only references without financial writes',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db),own=(await f.db.query('SELECT id::text,name,number FROM accounts WHERE user_id=$1 ORDER BY id',[user.id])).rows;
+ assert.ok(own.length>=2);const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,schedules=(await f.db.query('SELECT count(*) FROM scheduled_payments')).rows;
+ for(const [kind,message,action] of [
+  ['transfer','Prepare a transfer of SGD 5 to '+own[0].name+' using '+own[1].name,'draft_transfer'],
+  ['bill','Prepare a PUB bill of SGD 5 using '+own[1].name+' reference MONTHLY-2026','draft_payment']
+ ]){
+  const agents=createAgents({db:f.db,now,model:provider(async messages=>{
+   const steps=messages.filter(m=>m.role==='tool');
+   if(!steps.length)return call('get_payment_sources');
+   if(steps.length===1)return call('prepare_payment_draft',{kind,requestQuote:message});
+   return reply('prepare_payment_draft','The payment form is ready for your review and separate authorization [E2].');
+  })});
+  const result=await agents.execute(user,'assistant',{message});assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);
+  const draft=result.actions.find(a=>a.type===action)?.draft;assert.ok(draft);assert.equal(draft.fromAccountId,own[1].id);assert.equal(draft.amount,'5.00');
+  if(kind==='transfer')assert.equal(draft.toAccountNumber,own[0].number);else{assert.equal(draft.reference,'MONTHLY-2026');assert.equal(draft.scheduledAt,undefined);assert.equal(draft.frequency,undefined);}
+ }
+ assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);assert.deepEqual((await f.db.query('SELECT count(*) FROM scheduled_payments')).rows,schedules);
 });
 
 pg('Completed funding checks support amount and deadline what-ifs without creating drafts or changing balances',async t=>{

@@ -52,3 +52,34 @@ test('Quoted billing references do not create payment dates or recurrence',()=>{
   assert.equal(draft.kind,'bill');assert.equal(draft.reference,reference);assert.equal(draft.scheduledAt,undefined);assert.equal(draft.frequency,undefined);
  }
 });
+
+test('Source selection and named recipients survive ordinary payment-field ordering',()=>{
+ for(const source of ['using Liquidity reserve','use Liquidity reserve','from Liquidity reserve']){
+  const draft=parse('Prepare a transfer of SGD 5 to 1088800201 '+source);
+  assert.equal(draft.fromAccountId,'2',source);assert.equal(draft.toAccountNumber,'1088800201');
+ }
+ const reordered=parse('Transfer SGD 5 to Liquidity reserve from Operating savings');
+ assert.equal(reordered.fromAccountId,'1');assert.equal(reordered.toAccountNumber,'1088800102');
+ assert.throws(()=>parse('Transfer SGD 5 to 1088800201 using Unknown account'),e=>e.status===400);
+});
+
+test('Unquoted billing references cannot alter payment recurrence, dates or source selection',()=>{
+ for(const reference of ['MONTHLY-2026','TOMORROW-2026','PUBLIC-ONCE']){
+  const draft=parse('Prepare a PUB bill of SGD 5 using Liquidity reserve reference '+reference);
+  assert.equal(draft.kind,'bill');assert.equal(draft.fromAccountId,'2');assert.equal(draft.reference,reference);
+  assert.equal(draft.scheduledAt,undefined);assert.equal(draft.frequency,undefined);
+ }
+ const scheduled=parse('Prepare a PUB bill of SGD 5 reference MONTHLY-2026 using Liquidity reserve starting tomorrow at noon monthly');
+ assert.equal(scheduled.reference,'MONTHLY-2026');assert.equal(scheduled.fromAccountId,'2');assert.equal(scheduled.frequency,'monthly');assert.equal(scheduled.scheduledAt,'2026-10-25T04:00:00.000Z');
+ const quoted=parse('Prepare a PUB bill of SGD 5 reference "from Operating savings" using Liquidity reserve');
+ assert.equal(quoted.fromAccountId,'2');assert.equal(quoted.reference,'from Operating savings');
+ const transfer=parse('Send SGD 5 to 1088800201 reference INV-1');assert.equal(transfer.kind,'transfer');assert.equal(transfer.reference,'INV-1');
+ assert.equal(parse('Prepare a PUB bill of SGD 5 reference TRANSFER-INV').kind,'bill');
+});
+
+test('Biller names match complete names outside reference fields and ambiguous choices need clarification',()=>{
+ assert.equal(parse('Prepare a bill of SGD 5 to Republic Energy reference INV-1').billerId,undefined);
+ assert.equal(parse('Prepare a bill of SGD 5 reference PUBLIC-INV-1').billerId,undefined);
+ assert.equal(parse('Prepare a PUB bill of SGD 5 reference INV-1').billerId,'pub');
+ assert.throws(()=>extractDraft('Prepare a bill of SGD 5 to PUB or Singtel reference INV-1',{},accounts,[{id:'pub',name:'PUB'},{id:'singtel',name:'Singtel'}]),e=>e.status===400);
+});

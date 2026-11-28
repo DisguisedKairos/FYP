@@ -52,21 +52,26 @@ async function prepareDraft(db,user,input,{now=Date.now}={}) {
 
 function extractDraft(message,previous={},accounts=[],billers=[],{now=Date.now}={}){
   const text=message.trim();
-  const timingText=text.replace(/\b(?:ref(?:erence)?|description)\s+(?:"[^"\r\n]*"|'[^'\r\n]*')/gi,'[quoted payment detail]');
+  const reference=text.match(/\b(?:with\s+)?(?:ref(?:erence)?)\s+("[^"\r\n]*"[.!?,;]?|'[^'\r\n]*'[.!?,;]?|.+?)(?=\s+(?:from|use|using|starting|tomorrow|at|on|once|weekly|monthly)\b|$)/i);
+  // References are labels, even when they contain words such as MONTHLY or
+  // "from Operating savings". Read financial instructions outside that field.
+  const instructions=(reference?text.slice(0,reference.index)+' [label] '+text.slice(reference.index+reference[0].length):text)
+    .replace(/\bdescription\s+(?:"[^"\r\n]*"|'[^'\r\n]*')/gi,'[label]');
+  const timingText=instructions;
   const oncePer=timingText.match(/\bonce\s+(?:a|per|each|every)\s+(\w+)\b/i);
   if(oncePer&&!/^(?:weeks?|months?)$/i.test(oncePer[1]))throw new HttpError(400,'Choose a single payment, weekly or monthly recurrence.');
   const cadence=timingText.match(/\b(once\s+(?:a|per|each|every)\s+(?:weeks?|months?)|(?:each|every)\s+(?:week|month)|one[ \u2010-\u2014-]?(?:off|time)|once|weekly|monthly)\b/i)?.[1].toLowerCase();
   const frequency=cadence?.includes('week')?'weekly':cadence?.includes('month')?'monthly':cadence?.startsWith('one')?'once':cadence;
   const schedule=/\b(?:schedule|scheduled)\b/i.test(timingText)||['weekly','monthly'].includes(frequency);
-  const payment=/\b(?:pay|payment|bill)\b/i.test(text) && !/\btransfer\b/i.test(text);
+  const payment=/\b(?:pay|payment|bill)\b/i.test(instructions) && !/\btransfer\b/i.test(instructions);
   let draft={...previous};
   if(!draft.kind)draft.kind=schedule?'schedule':payment?'bill':'transfer';
   if(schedule && draft.kind!=='schedule'){draft.type=draft.kind;draft.kind='schedule';}
   // Read the whole monetary token before validating it. Matching a valid prefix
   // would turn 1,000.50 into 1 or silently truncate excessive decimal places.
-  const numeric=text.match(/(?:\b(?:SGD|amount)\s*|S\$\s*|\$\s*)([^\s]+)/i)
-    || text.match(/^(?:please\s+)?(?:transfer|send|move|pay)\s+([-+\d][^\s]*)/i)
-    || (!/^\d{10}$/.test(text) && text.match(/^([-+\d][\d.,eE+-]*)$/));
+  const numeric=instructions.match(/(?:\b(?:SGD|amount)\s*|S\$\s*|\$\s*)([^\s]+)/i)
+    || instructions.match(/^(?:please\s+)?(?:transfer|send|move|pay)\s+([-+\d][^\s]*)/i)
+    || (!/^\d{10}$/.test(instructions) && instructions.match(/^([-+\d][\d.,eE+-]*)$/));
   if(numeric){
     const token=numeric[1].replace(/[!?]+$/,'').replace(/[,;]$/,'');
     if(!/^(?:\d{1,11}|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(token))throw new HttpError(400,'Enter a valid SGD amount with no more than two decimal places.');
@@ -74,15 +79,15 @@ function extractDraft(message,previous={},accounts=[],billers=[],{now=Date.now}=
     ledger.parseAmount(draft.amount);
   }
   const accountText=value=>value.trim().replace(/^(?:my|account)\s+/i,'').replace(/[.!?,;]$/,'').toLowerCase();
-  const sourceText=text.match(/\b(?:from|use)\s+(.+?)(?=\s+(?:to|for|at|on|starting|tomorrow|once|weekly|monthly|(?:with\s+)?ref(?:erence)?)\b|$)/i)?.[1];
+  const sourceText=instructions.match(/\b(?:from|use|using)\s+(.+?)(?=\s+(?:to|for|at|on|starting|tomorrow|once|weekly|monthly|\[label|(?:with\s+)?ref(?:erence)?)\b|$)/i)?.[1];
   if(sourceText){
     const matches=accounts.filter(a=>a.name.toLowerCase()===accountText(sourceText) || a.number===accountText(sourceText));
     if(matches.length!==1)throw new HttpError(400,'Choose an unambiguous owned source account by name or account number.');
     draft.fromAccountId=String(matches[0].id);
   }
-  const numberedTargets=[...text.matchAll(/\bto\s+(\d{10})(?=$|\s|[.!?,;](?=$|\s))/gi)].map(match=>match[1]);
+  const numberedTargets=[...instructions.matchAll(/\bto\s+(\d{10})(?=$|\s|[.!?,;](?=$|\s))/gi)].map(match=>match[1]);
   if(new Set(numberedTargets).size>1)throw new HttpError(400,'Choose an unambiguous destination account number.');
-  const targetText=numberedTargets[0] || text.match(/\bto\s+(.+?)(?=\s+(?:for|with|reference|ref|at|on|starting|tomorrow|once|weekly|monthly)\b|$)/i)?.[1] || (/^\d{10}$/.test(text)?text:null);
+  const targetText=numberedTargets[0] || instructions.match(/\bto\s+(.+?)(?=\s+(?:from|use|using|for|with|reference|ref|at|on|starting|tomorrow|once|weekly|monthly|\[label)\b|$)/i)?.[1] || (/^\d{10}$/.test(text)?text:null);
   if(targetText){
     const target=accountText(targetText),owned=accounts.filter(a=>a.name.toLowerCase()===target || a.number===target);
     delete draft.toAccountNumber;
@@ -90,10 +95,16 @@ function extractDraft(message,previous={},accounts=[],billers=[],{now=Date.now}=
     if(owned.length===1)draft.toAccountNumber=owned[0].number;
     else if(/^\d{10}$/.test(target))draft.toAccountNumber=target;
   }
-  const biller=billers.find(b=>text.toLowerCase().includes(b.name.toLowerCase()));
+  const lower=instructions.toLowerCase();
+  const namedBillers=billers.filter(b=>{
+    const name=b.name.toLowerCase();let at=-1;
+    while((at=lower.indexOf(name,at+1))!==-1)if(!/[\p{L}\p{N}_]/u.test(lower[at-1]||'')&&!/[\p{L}\p{N}_]/u.test(lower[at+name.length]||''))return true;
+    return false;
+  });
+  if(namedBillers.length>1)throw new HttpError(400,'Choose an unambiguous supported biller.');
+  const biller=namedBillers[0];
   if(biller)draft.billerId=biller.id;
   if(draft.kind==='schedule'&&!draft.type)draft.type=draft.toAccountNumber?'transfer':biller||payment?'bill':'transfer';
-  const reference=text.match(/\b(?:ref(?:erence)?)\s+("[^"\r\n]*"[.!?,;]?|'[^'\r\n]*'[.!?,;]?|.+?)(?=\s+(?:from|use|starting|tomorrow|at|on|once|weekly|monthly)\b|$)/i);
   if(reference){const value=reference[1].trim(),quoted=value.match(/^(["'])(.*)\1[.!?,;]?$/);draft.reference=quoted?quoted[2]:value.replace(/[!?;,]+$/,'');}
   const date=timingText.match(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z\b/);
   if(date)draft.scheduledAt=date[0];

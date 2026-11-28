@@ -76,6 +76,29 @@ test('Business users build a multi-turn draft on desktop without an insights wor
   assert.deepEqual(page.errors,[]);
 });
 
+test('Assistant review actions carry the selected reserve and reordered recipient into the desktop banking forms',async t=>{
+ const agentModel={mode:'openai',model:'controlled-openai',inspect:async()=>({available:true}),chat:async messages=>{
+  const message=messages.find(m=>m.role==='user').content,steps=messages.filter(m=>m.role==='tool');
+  if(!steps.length)return {tool_calls:[{function:{name:'get_payment_sources',arguments:{}}}]};
+  if(steps.length===1)return {tool_calls:[{function:{name:'prepare_payment_draft',arguments:{kind:/PUB/.test(message)?'bill':'transfer',requestQuote:message}}}]};
+  return {content:'The payment form is ready for review and separate authorization [E2].'};
+ }};
+ const {f,page}=await open(t,1280,'alex@greenlink.demo',{agentModel}),reserve=(await f.db.query("SELECT id::text FROM accounts WHERE number='1020001002'")).rows[0];
+ const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,schedules=(await f.db.query('SELECT count(*) FROM scheduled_payments')).rows;
+ async function review(message,route){
+  await visit(page,f.baseUrl,'/assistant');const count=await page.evaluate('document.querySelectorAll(".from-assistant").length');
+  await page.fill('#assistant-message',message);await page.click('#assistant-form button[type=submit]');
+  await page.waitFor('document.querySelectorAll(".from-assistant").length>'+count+' && document.querySelector("#assistant-form").getAttribute("aria-busy")==="false"');
+  await page.click('.from-assistant:last-child [data-assistant-action]');await page.waitFor('location.pathname==='+JSON.stringify(route)+' && document.querySelector("#amount")?.value==="5.00"');
+  assert.equal(await page.evaluate('document.querySelector("#fromAccountId").value'),reserve.id);
+ }
+ await review('Prepare a transfer of SGD 5 to Operating savings using Liquidity reserve.','/transfers');
+ assert.equal(await page.evaluate('document.querySelector("#toAccountNumber").value'),'1020001001');
+ await review('Prepare a PUB bill of SGD 5 using Liquidity reserve reference MONTHLY-2026','/payments');
+ assert.equal(await page.evaluate('document.querySelector("#reference").value'),'MONTHLY-2026');assert.equal(await page.evaluate('document.querySelector("#billerId").value'),'pub');
+ assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);assert.deepEqual((await f.db.query('SELECT count(*) FROM scheduled_payments')).rows,schedules);assert.deepEqual(page.errors,[]);
+});
+
 
 test('Evidence starts collapsed, follows explicit requests and preserves manual toggles without exposing customer audit controls',async t=>{
   const agentModel={mode:'openai',model:'controlled-openai',inspect:async()=>({mode:'openai',available:true,configured:true,model:'controlled-openai'}),chat:async messages=>messages.some(m=>m.role==='user' && m.content==='test')?{role:'assistant',content:'Hello.'}:messages.some(m=>m.role==='tool')?{role:'assistant',content:'Inspect the owned account balances before authorizing a payment [E1].\n\nCheck upcoming obligations before deciding on a payment.'}:{role:'assistant',content:'',tool_calls:[{function:{name:'get_accounts',arguments:{}}}]}};

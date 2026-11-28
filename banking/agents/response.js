@@ -137,13 +137,22 @@ function requestedSavedDashboard(message,listed,previous=[]){
 }
 function resolveEnquiry(tool,args,message,previous,{now=Date.now}={}){
  const {reusePrevious,...current}=args;
- if(!reusePrevious)return {args:current,message};
- const compatible=compatibleEnquiry(tool,previous);
- if(!compatible)throw new HttpError(400,'Retrieve a compatible account report, transaction search or company chart before referring to its filters.');
- const resolved={...compatible.arguments,...current};
+ const compatible=reusePrevious?compatibleEnquiry(tool,previous):null;
+ if(reusePrevious&&!compatible)throw new HttpError(400,'Retrieve a compatible account report, transaction search or company chart before referring to its filters.');
+ const resolved={...compatible?.arguments,...current};
+ if(tool==='search_transactions'&&current.company!==undefined){
+  const company=normalized(current.company),old=compatible?.arguments||{};
+  if(!company||!normalized(message).includes(company)&&company!==normalized(old.counterparty||''))throw new HttpError(400,'Use a company name from your message or the previous receipt enquiry.');
+  // Company scope and free-text search are independent. Replacing a company
+  // removes its redundant name search, while retaining a description/reference.
+  if(current.q===undefined&&old.counterparty&&normalized(old.q||'')===normalized(old.counterparty))delete resolved.q;
+  resolved.counterparty=current.company.trim().replace(/\s+/g,' ');
+  delete resolved.company;
+ }
+ if(!reusePrevious)return {args:resolved,message};
  // These phrases refer to a bound period, not an unfilled date field. Keep
  // every explicit new date intact, including invalid dates needing correction.
- if(compatible.period)message=message.replace(/\b(?:the same|those|these|same|original|selected|shown|existing)\s+(?:dates?|date range|period|range)\b/gi,'the reporting window');
+ if(compatible.period)message=message.replace(/\b(?:(?:the same|those|these|same|original|selected|shown|existing)\s+(?:dates?|date range|period|range)|(?:the|that)\s+(?:dates|date range|period|range))\b/gi,'the reporting window');
  let period;try{period=require('../assistant-period').requestedPeriod(message,{now});}catch{return {args:resolved,message,boundCompany:previous.arguments?.company,resumed:true};}
  const readMessage=!period.from&&compatible.period?message+'\nFor the period '+compatible.period.from+' to '+compatible.period.to:message;
  return {args:resolved,message:readMessage,boundCompany:previous.arguments?.company,resumed:true};

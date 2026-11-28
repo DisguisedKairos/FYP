@@ -362,6 +362,12 @@ test('Receipt questions require receipt evidence while explicit summaries may us
  for(const message of ['Show a dashboard of my recent transactions','Show my transaction trends over the past few months','Summarize my transaction history with a chart'])assert.equal(relevanceIssue(message,[{tool:'get_company_activity'}]),null);
 });
 
+test('Receipt details behind an existing chart do not require a replacement chart, while new graphs still do',()=>{
+ const results=[{tool:'search_transactions'}],intent={mode:'banking_evidence',requiresResearch:false,requiredTools:['search_transactions']};
+ for(const question of ['Show the individual receipts behind that chart.','List the transactions from this graph.','Show the underlying entries used in the previous dashboard.','Find the receipts plotted in my chart.'])assert.equal(relevanceIssue(question,results,intent),null,question);
+ for(const question of ['Show receipts in a chart.','Graph those transactions.','Show the receipts behind that chart and turn them into a line graph.'])assert.match(relevanceIssue(question,results,intent),/get_company_activity/,question);
+});
+
 
 test('Payment safety uncertainty accepts typographic negation without allowing a later guarantee',()=>{
  const options={evidence,requireCitations:true};

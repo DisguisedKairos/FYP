@@ -147,7 +147,12 @@ function relevanceIssue(message, results, intent) {
   if(intent){
     const interpreted=require('./response').issue(intent,results);
     if(interpreted||intent.mode!=='banking_evidence')return interpreted;
-    const chart=/\b(?:dashboard|chart|graph|visuali[sz]ation)\b/i.test(message)&&(/\b(?:transactions?|activity|inflows?|outflows?|cash[ -]?flow|money (?:in|out)|income|expenses?|payments?)\b/i.test(message)||intent.requiredTools.some(name=>['get_finance_report','search_transactions','get_accounts','get_company_activity'].includes(name)))&&!require('../dashboard-views').saveIntent(message)&&!/\b(?:saved|bookmarked)\b/i.test(message);
+    // Itemizing the records behind a displayed chart does not request another
+    // chart. Remove only that reference, leaving any new graph request intact.
+    const chartMessage=tools.has('search_transactions')&&/\b(?:receipts?|transactions?|entries|records|payments?)\b/i.test(message)
+      ?message.replace(/\b(?:(?:behind|underlying|(?:used|shown|displayed|plotted|included)\s+in)\s+(?:(?:this|that|the|my|our|previous|selected)\s+)*|(?:in|from|for)\s+(?:this|that|the|my|our)\s+(?:(?:previous|selected)\s+)?)(?:chart|graph|dashboard)\b/gi,'the referenced activity')
+      :message;
+    const chart=/\b(?:dashboard|chart|graph|visuali[sz]ation)\b/i.test(chartMessage)&&(/\b(?:transactions?|activity|inflows?|outflows?|cash[ -]?flow|money (?:in|out)|income|expenses?|payments?)\b/i.test(chartMessage)||intent.requiredTools.some(name=>['get_finance_report','search_transactions','get_accounts','get_company_activity'].includes(name)))&&!require('../dashboard-views').saveIntent(message)&&!/\b(?:saved|bookmarked)\b/i.test(message);
     if(chart&&!tools.has('get_company_activity')&&!tools.has('open_saved_dashboard')&&!results.some(r=>r.tool==='save_company_dashboard'&&r.value?.saved))return 'Call get_company_activity to render the requested owned graph or chart. Omit company for all counterparties, and reusePrevious only when compatible prior read filters were supplied. A finance report or receipt list alone does not render a chart.';
     if(!chart&&/\b(?:show|list|retrieve|find|search|get)\b[^.!?]*\b(?:my|our)\s+(?:recent\s+)?transactions?\b|\b(?:my|our)\s+transaction history\b/i.test(message)&&!tools.has('search_transactions'))return 'Retrieve the requested individual receipt list using search_transactions.';
     if(/\b(?:download(?:able)?|export|pdf|csv)\b/i.test(message)&&/\b(?:finance|financial)\s+(?:activity\s+)?reports?\b/i.test(message)&&!tools.has('get_finance_report'))return 'Generate the requested downloadable finance report; account balances do not provide that output.';
