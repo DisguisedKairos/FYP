@@ -22,6 +22,20 @@ pg('Assistant endpoints enforce authentication, CSRF and owned continuation',asy
  assert.equal((await post(other,'assistant',{message:'Show my balances',userId:'2'})).status,400);
 });
 
+pg('Schedule previews show active instructions first, identify payees and disclose omitted records',async t=>{
+ const f=await fixture(t,{http:false}),users=await actors(f.db),source=(await f.db.query("SELECT id::text,name FROM accounts WHERE number='1020001001'")).rows[0];
+ const due=new Date(Date.now()+3600000).toISOString(),activeId=randomUUID(),before=await financialSnapshot(f.db);
+ async function insert(id,userId,status,createdAt,payload){await f.db.query("INSERT INTO scheduled_payments(id,user_id,type,payload_json,amount_cents,frequency,status,next_run_at,scheduled_at,authorization_json,created_at) VALUES($1,$2,'bill',$3,500,'once',$4,$5,$6,'{}'::jsonb,$7)",[id,userId,payload,status,status==='active'?due:null,due,createdAt]);}
+ await insert(activeId,users.alex.id,'active',new Date(Date.now()-7*86400000).toISOString(),{fromId:source.id,billerId:'pub',reference:'DUE-INVOICE',note:'Utility invoice',amountCents:500});
+ for(let i=0;i<51;i++)await insert(randomUUID(),users.alex.id,'cancelled',new Date().toISOString(),{fromId:source.id,billerId:'pub',reference:'OLD-INVOICE',amountCents:500});
+ const foreignSource=(await f.db.query('SELECT id::text FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[users.jamie.id])).rows[0],foreignId=randomUUID();await insert(foreignId,users.jamie.id,'active',new Date().toISOString(),{fromId:foreignSource.id,billerId:'pub',reference:'OTHER-OPERATOR',amountCents:500});
+ const agents=createAgents({db:f.db,model:fakeModel(async messages=>messages.some(m=>m.role==='tool')?{content:'The scheduled instructions are shown below. This is a limited preview; open the scheduled payments screen for the full list [E1].'}:{tool_calls:[{function:{name:'get_schedules',arguments:{}}}]})});
+ const result=await agents.execute(users.alex,'assistant',{message:'Show my scheduled payments.'}),detail=await agents.detail(users.alex,result.runId),data=detail.steps[0].result;
+ assert.equal(data.total,52);assert.equal(data.showing,50);assert.equal(data.truncated,true);assert.equal(data.activeCount,1);assert.equal(data.schedules[0].id,activeId);assert.equal(data.schedules.some(s=>s.id===foreignId),false);
+ assert.equal(data.schedules[0].fromAccountName,source.name);assert.equal(data.schedules[0].billerName,'PUB');assert.equal(data.schedules[0].reference,'DUE-INVOICE');assert.equal(data.schedules[0].description,'Utility invoice');
+ assert.match(result.items[0].detail,/showing 50 of 52/i);assert.ok(result.items.some(item=>item.title==='PUB schedule'&&item.detail.includes('DUE-INVOICE')));assert.ok(result.actions.some(action=>action.type==='navigate'&&action.page==='scheduled-payments'));assert.equal(result.narrativeWithheld,undefined);assert.deepEqual(await financialSnapshot(f.db),before);
+});
+
 pg('Retired Banking insights APIs cannot start tasks, list runs or serve their former module',async t=>{
  const f=await fixture(t),users=await actors(f.db),before=await financialSnapshot(f.db);
  for(const email of ['jamie@greenlink.demo','reviewer@greenlink.demo']){

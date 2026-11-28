@@ -13,10 +13,22 @@ const context = (report, results = []) => ({ report, options: { evidence, result
 
 test('Verified input-choice counts support clarification but cannot bypass bank facts, incorrect counts or currencies',()=>{
  const value={needsClarification:true,complete:false,inputIssue:{field:'amount',count:2}},options={evidence,requireCitations:true,results:[{tool:'prepare_payment_draft',value}]};
- for(const text of ['The request gives two possible amounts. Please specify the intended amount [E1].','There are 2 different payment amounts in the request [E1].'])assert.equal(narrativeIssue(text,null,options),null,text);
+ for(const text of ['The request gives two possible amounts. Please specify the intended amount [E1].','There are 2 different payment amounts in the request [E1].','The request includes two alternatives. Please confirm one amount [E1].','The request has two possible transfer amounts, so I cannot prepare a draft yet [E1].','Please choose between the two payment options [E1].'])assert.equal(narrativeIssue(text,null,options),null,text);
  for(const text of ['The request gives three possible amounts [E1].','You have two accounts [E1].','The balance is two dollars [E1].','The request gives two possible amounts, and the balance is SGD 20 [E1].','SGD two possible amounts [E1].'])assert.ok(narrativeIssue(text,null,options),text);
  assert.ok(narrativeIssue('GBP two possible amounts [E1].',null,options));
+ for(const text of ['The request has three alternatives [E1].','The balance is two transfer amounts [E1]. SGD 20 is available.','CHF two choices [E1].','You have two beneficiaries [E1].'])assert.ok(narrativeIssue(text,null,options),text);
  assert.ok(narrativeIssue('The request gives two possible amounts [E1].',null,{...options,results:[{tool:'prepare_payment_draft',value:{...value,needsClarification:false}}]}));
+ const funding={...options,results:[{tool:'check_payment_funds',value:{inputIssue:value.inputIssue,paymentReadiness:{status:'needs_details'}}}]};
+ assert.equal(narrativeIssue('You asked about two alternatives. Please confirm one amount [E1].',null,funding),null);
+ assert.ok(narrativeIssue('You asked about three alternatives [E1].',null,funding));
+ assert.ok(narrativeIssue('You asked about two alternatives [E1].',null,{...funding,results:[{tool:'check_payment_funds',value:{inputIssue:value.inputIssue,paymentReadiness:{status:'covered'}}}]}));
+});
+
+test('Incomplete draft validation cannot be described as a prepared or ready payment form',()=>{
+ const options={evidence,requireCitations:true,results:[{tool:'prepare_payment_draft',value:{complete:false,needsClarification:true,draft:null}}]};
+ for(const text of ["I've prepared a transfer draft from your reserve account [E1].",'I have created your payment review form [E1].','The transfer draft is ready [E1].','Your form has been prepared [E1].'])assert.match(narrativeIssue(text,null,options),/draft is incomplete/,text);
+ for(const text of ['No transfer draft has been prepared; please choose a supported recurrence [E1].',"I haven't prepared a transfer draft; please clarify the recurrence [E1].",'The draft is not ready; please supply the missing details [E1].','I can prepare a draft after you provide the missing details [E1].'])assert.equal(narrativeIssue(text,null,options),null,text);
+ assert.equal(narrativeIssue("I've prepared a transfer draft for review [E1].",null,{...options,results:[{tool:'prepare_payment_draft',value:{complete:true}}]}),null);
 });
 async function actor(db, email = 'jamie@greenlink.demo') { return (await db.query('SELECT id,role,auth_version FROM users WHERE email=$1', [email])).rows[0]; }
 async function balances(db) { return (await db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows; }
@@ -73,6 +85,15 @@ test('Single-payment form wording is supported only by the retrieved recurrence'
  }
  assert.ok(narrativeIssue('Your one-off form includes SGD 999 [E1].',null,options));
  assert.ok(narrativeIssue('There are two one-off transfers [E1].',null,options));
+ const incomplete={...options,results:[{tool:'prepare_payment_draft',value:{draft:null,complete:false,needsClarification:true}}]};
+ assert.equal(narrativeIssue('Daily recurrence is unsupported. Choose a one-time, weekly or monthly payment [E1].',null,incomplete),null);
+ assert.ok(narrativeIssue('Your one-time draft is ready [E1].',null,incomplete));
+ assert.ok(narrativeIssue('Choose a one-time payment with SGD 999 [E1].',null,incomplete));
+});
+
+test('Removing monetary values cannot leave a broken currency sentence in the assistant answer',()=>{
+ for(const text of ['The SGD . [E1] This is a funding scenario.','Your SGD [E1]','The CHF.'])assert.ok(narrativeIssue(text,null,{evidence,requireCitations:true}),text);
+ for(const text of ['This funding check supports SGD [E1].','Payments use SGD. [E1]','The SGD payment can be covered by the available source funds [E1].'])assert.equal(narrativeIssue(text,null,{evidence,requireCitations:true}),null,text);
 });
 
 test('A source-account list cannot establish that a supplied recipient is missing',()=>{

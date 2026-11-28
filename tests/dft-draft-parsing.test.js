@@ -96,3 +96,22 @@ test('Conflicting amounts, currencies, recurrences and explicit dates cannot sil
  assert.equal(parse('Schedule SGD 5 to 1088800201 at 2026-10-25T01:00:00Z, repeating 2026-10-25T01:00:00.000Z once').scheduledAt,'2026-10-25T01:00:00Z');
  assert.equal(parse('Prepare a PUB bill of SGD 5 reference "SGD 50 MONTHLY"').kind,'bill');
 });
+
+test('Unsupported recurrence cannot become an immediate or differently recurring payment',()=>{
+ for(const recurrence of ['daily','every day','every weekday','fortnightly','biweekly','quarterly','annually','every other week','every 2 weeks','every two months','twice a month','two times per week','weekly and daily']){
+  assert.throws(()=>parse('Prepare a transfer of SGD 5 to 1088800201 '+recurrence),e=>e.status===400&&/once|weekly|monthly|recurrence/i.test(e.message),recurrence);
+ }
+ const labeled=[...accounts,{id:'3',name:'Daily expenses',number:'1088800103'},{id:'4',name:'Quarterly reserve',number:'1088800104'}];
+ for(const name of ['Daily expenses','Quarterly reserve']){
+  const draft=extractDraft('Prepare a transfer of SGD 5 from '+name+' to 1088800201',{},labeled,[]);
+  assert.equal(draft.kind,'transfer');assert.equal(draft.fromAccountId,name==='Daily expenses'?'3':'4');
+ }
+ assert.equal(parse('Prepare a PUB bill of SGD 5 reference "DAILY-2026"').kind,'bill');
+ for(const recurrence of ['daily','every day','every 2 weeks','fortnightly','two times per month'])assert.throws(()=>parse('Prepare a PUB bill of SGD 5 reference INV-1 '+recurrence),e=>e.status===400,recurrence);
+ for(const reference of ['DAILY-2026','INV DAILY-2026','INV-FORTNIGHTLY'])assert.equal(parse('Prepare a PUB bill of SGD 5 reference '+reference).reference,reference);
+});
+
+test('Amount alternatives without a repeated currency cannot select the first value',()=>{
+ for(const text of ['Transfer SGD 5 or 50 to 1088800201','Transfer 5 or 50 to 1088800201','Transfer SGD 5 and 50 to 1088800201','Transfer SGD 5 or 5 or 50 to 1088800201','Transfer SGD 5 or 5.001 to 1088800201'])assert.throws(()=>parse(text),e=>e.status===400,text);
+ assert.equal(parse('Transfer SGD 5 or 5.00 to 1088800201').amount,'5');
+});

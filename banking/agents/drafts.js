@@ -4,6 +4,7 @@ const { HttpError } = require('../../models/errors');
 const ledger = require('../ledger');
 const { assertActor } = require('./reports');
 const {draftWarnings}=require('./funds');
+const {additionalAmounts,hasForeignAmount}=require('../payment-input');
 const fields = ['kind','type','fromAccountId','toAccountNumber','billerId','reference','amount','description','scheduledAt','frequency'];
 const object = v => v && typeof v === 'object' && !Array.isArray(v);
 
@@ -53,13 +54,19 @@ async function prepareDraft(db,user,input,{now=Date.now}={}) {
 function ambiguity(field,count,message){const error=new HttpError(400,message);error.inputIssue={field,count};return error;}
 function extractDraft(message,previous={},accounts=[],billers=[],{now=Date.now}={}){
   const text=message.trim();
-  const reference=text.match(/\b(?:with\s+)?(?:ref(?:erence)?)\s+("[^"\r\n]*"[.!?,;]?|'[^'\r\n]*'[.!?,;]?|.+?)(?=\s+(?:from|use|using|starting|tomorrow|at|on|once|weekly|monthly)\b|$)/i);
+  const reference=text.match(/\b(?:with\s+)?(?:ref(?:erence)?)\s+("[^"\r\n]*"[.!?,;]?|'[^'\r\n]*'[.!?,;]?|.+?)(?=\s+(?:from|use|using|starting|tomorrow|at|on|once|weekly|monthly|(?:daily|everyday|nightly|hourly|fortnightly|biweekly|bimonthly|quarterly|yearly|annually|weekdays|weekends)(?!-)|(?:each|every|twice|thrice)(?=\s+(?:\d|one\b|two\b|three\b|other\b|a\b|per\b|day\b|week\b|month\b|weekday\b))|(?:\d+|one|two|three|four|five|six)\s+times?)\b|$)/i);
   // References are labels, even when they contain words such as MONTHLY or
   // "from Operating savings". Read financial instructions outside that field.
   const instructions=(reference?text.slice(0,reference.index)+' [label] '+text.slice(reference.index+reference[0].length):text)
     .replace(/\bdescription\s+(?:"[^"\r\n]*"|'[^'\r\n]*')/gi,'[label]');
-  const timingText=instructions;
-  if(/\b(?:USD|EUR|MYR|AUD|GBP|CNY|HKD|JPY|INR|CHF)\s*[-+\d]|(?:US\$|[\u00a3\u00a5\u20ac])\s*[-+\d]/i.test(instructions))throw new HttpError(400,'Payment drafts support SGD only. Specify one SGD amount.');
+  // A named account such as "Daily expenses" is a label, not recurrence.
+  const timingText=accounts.reduce((value,account)=>{
+    const name=account.name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    return value.replace(new RegExp('(\\b(?:from|use|using|to)\\s+(?:(?:my|the|account)\\s+)?)'+name+'(?=$|[.!?,;]|\\s+(?:to|from|use|using|for|at|on|starting|tomorrow|once|weekly|monthly)\\b)','gi'),'$1[label]');
+  },instructions);
+  if(hasForeignAmount(instructions))throw new HttpError(400,'Payment drafts support SGD only. Specify one SGD amount.');
+  const recurrencePhrases=[...timingText.matchAll(/\b(?:each|every)\s+(?:(?:\d+|one|two|three|four|five|six|other)\s+)?(?:(?:business|working|calendar)\s+)?(?:days?|weeks?|months?|quarters?|years?|hours?|minutes?)\b/gi)];
+  if(recurrencePhrases.some(match=>!/^(?:each|every)\s+(?:week|month)$/i.test(match[0])) || /\b(?:daily|everyday|nightly|hourly|fortnightly|bi[ -]?weekly|bi[ -]?monthly|quarterly|yearly|annually|semi[ -]?annually|weekdays?|weekends?)\b|\b(?:twice|thrice|(?:\d+|one|two|three|four|five|six)\s+times?)\s+(?:a|per|each|every)\s+(?:day|week|month|quarter|year)\b/i.test(timingText))throw new HttpError(400,'Choose a supported recurrence: once, weekly or monthly.');
   const oncePer=timingText.match(/\bonce\s+(?:a|per|each|every)\s+(\w+)\b/i);
   if(oncePer&&!/^(?:weeks?|months?)$/i.test(oncePer[1]))throw new HttpError(400,'Choose a single payment, weekly or monthly recurrence.');
   const cadences=[...timingText.matchAll(/\b(once\s+(?:a|per|each|every)\s+(?:weeks?|months?)|(?:each|every)\s+(?:week|month)|one[ \u2010-\u2014-]?(?:off|time)|once|weekly|monthly)\b/gi)].map(match=>match[1].toLowerCase());
@@ -79,8 +86,9 @@ function extractDraft(message,previous={},accounts=[],billers=[],{now=Date.now}=
     || instructions.match(/^(?:please\s+)?(?:transfer|send|move|pay)\s+([-+\d][^\s]*)/i)
     || (!/^\d{10}$/.test(instructions) && instructions.match(/^([-+\d][\d.,eE+-]*)$/));
   if(numeric){
-    const amounts=(explicit.length?explicit:[numeric]).map(match=>{
-      const token=match[1].replace(/[!?]+$/,'').replace(/[,;]$/,'');
+    const matches=explicit.length?explicit:[numeric];
+    const amounts=matches.flatMap(match=>[match[1],...additionalAmounts(instructions,match)]).map(value=>{
+      const token=value.replace(/[!?]+$/,'').replace(/[,;]$/,'');
       if(!/^(?:\d{1,11}|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(token))throw new HttpError(400,'Enter a valid SGD amount with no more than two decimal places.');
       const amount=token.replace(/,/g,'');ledger.parseAmount(amount);return amount;
     });

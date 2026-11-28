@@ -278,6 +278,27 @@ pg('Draft requests require actual field validation instead of a model-invented a
  assert.deepEqual((await agents.detail(user,result.runId)).steps.at(-1).result.inputIssue,{field:'amount',count:2});assert.doesNotMatch(result.reply,/destination because/);
 });
 
+pg('Partial payment instructions cannot produce a draft or a reassuring funding check',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db),before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,schedules=(await f.db.query('SELECT count(*) FROM scheduled_payments')).rows;
+ for(const message of ['Prepare a transfer of SGD 5 to 1020002001 daily.','Prepare a transfer of SGD 5 or 50 to 1020002001.']){
+  let narratives=0;
+  const agents=createAgents({db:f.db,now,model:provider(async messages=>{
+   const steps=messages.filter(m=>m.role==='tool');if(!steps.length)return call('get_payment_sources');
+   if(steps.length===1)return call('prepare_payment_draft',{kind:'transfer',requestQuote:message});
+   return reply('prepare_payment_draft',++narratives===1?'I have prepared your transfer draft for review [E2].':'Please repeat the full payment request with the corrected details shown below [E2].');
+  })});
+  const result=await agents.execute(user,'assistant',{message});assert.equal(result.clarification,true);assert.equal(result.actions.length,0);assert.equal(result.narrativeWithheld,undefined);
+  assert.equal(narratives,2);assert.match(result.reply,/corrected details/);assert.doesNotMatch(result.reply,/have prepared/);
+  assert.equal((await agents.detail(user,result.runId)).steps.at(-1).result.needsClarification,true);
+ }
+ const agents=createAgents({db:f.db,now,model:planner(()=>({name:'check_payment_funds',args:{}}))});
+ for(const amount of ['SGD 5 or 50','SGD 5 or JPY 500','SGD 5 or CHF 50']){
+  const result=await agents.execute(user,'assistant',{message:'Can I pay '+amount+' to Harbour Supplies from Operating savings by tomorrow?'});
+  assert.equal(result.paymentReadiness.complete,false);assert.equal(result.paymentReadiness.status,'needs_details');assert.equal(result.paymentReadiness.amountCents,null);assert.equal(result.actions.length,0);assert.equal(result.narrativeWithheld,undefined);
+ }
+ assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);assert.deepEqual((await f.db.query('SELECT count(*) FROM scheduled_payments')).rows,schedules);
+});
+
 pg('Completed funding checks support amount and deadline what-ifs without creating drafts or changing balances',async t=>{
  const f=await fixture(t,{http:false,now}),user=await actor(f.db),source=(await f.db.query('SELECT id::text,number FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0];
  const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;let selection={name:'check_payment_funds',args:{}};

@@ -38,20 +38,26 @@ function withoutReconciliationCounts(text, results) {
   }
   return text;
 }
-function withoutDraftChoiceCounts(text,results){
-  const value=results.findLast(r=>r.tool==='prepare_payment_draft')?.value,issue=value?.inputIssue;
-  const nouns={amount:'(?:payment\\s+)?amounts',frequency:'(?:payment\\s+)?frequencies|recurrence\\s+options',date:'(?:scheduled\\s+)?dates|date\\s+and\\s+time\\s+options'};
-  if(!value?.needsClarification||!issue||!Number.isSafeInteger(issue.count)||issue.count<2||!Object.hasOwn(nouns,issue.field))return text;
+function withoutInputChoiceCounts(text,results){
+  const value=results.findLast(r=>['prepare_payment_draft','check_payment_funds'].includes(r.tool))?.value,issue=value?.inputIssue;
+  const nouns={amount:'(?:(?:payment|transfer|bill)\\s+)?(?:amounts|sums)|(?:amount|payment|transfer|bill)\\s+(?:options|choices|alternatives|values)',frequency:'(?:payment\\s+)?frequencies|recurrence\\s+options',date:'(?:scheduled\\s+)?dates|date\\s+and\\s+time\\s+options'};
+  if(!(value?.needsClarification||value?.paymentReadiness?.status==='needs_details')||!issue||!Number.isSafeInteger(issue.count)||issue.count<2||!Object.hasOwn(nouns,issue.field))return text;
   const words=['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty'];
-  const pattern=new RegExp('\\b(?:'+issue.count+(words[issue.count]?'|'+words[issue.count]:'')+')\\s+(?:(?:possible|different|distinct|conflicting|alternative|separate)\\s+){0,3}(?:'+nouns[issue.field]+')\\b','gi');
+  const pattern=new RegExp('\\b(?:'+issue.count+(words[issue.count]?'|'+words[issue.count]:'')+')\\s+(?:(?:possible|different|distinct|conflicting|alternative|separate)\\s+){0,3}(?:'+nouns[issue.field]+'|options|choices|alternatives)\\b','gi');
   return text.replace(pattern,(match,offset,source)=>/(?:SGD|USD|EUR|MYR|AUD|GBP|CNY|HKD|JPY|INR|CHF|S\$|\$|[\u00a3\u00a5\u20ac+-]|\bminus|\bnegative)\s*$/i.test(source.slice(0,offset))?match:'[verified input choices]');
 }
 function narrativeIssue(reply, report, { results = [], evidence = [], requireCitations = false } = {}) {
   reply=reply.normalize('NFKC');
-  if(/\[(?!(?:E\d+)\])[^\]\n]{1,120}\]|\b(?:SGD|S?\$)\s*(?:\[|\{|<)|\b(?:insert|replace with)\s+(?:the\s+)?(?:amount|balance|figure|value)\b/i.test(reply))return 'The answer contains an unresolved placeholder. Refer to the retrieved figures in the application instead of inserting template text.';
+  if(/\[(?!(?:E\d+)\])[^\]\n]{1,120}\]|\b(?:SGD|S?\$)\s*(?:\[(?!E\d+\])|\{|<)|\b(?:insert|replace with)\s+(?:the\s+)?(?:amount|balance|figure|value)\b/i.test(reply))return 'The answer contains an unresolved placeholder. Refer to the retrieved figures in the application instead of inserting template text.';
   if(/<\/?[a-z][^>]*>|\[E\d+\][.!?,;:。！？、，；：\u3010\u3011]*[\p{L}\p{N}]/iu.test(reply))return 'The answer contains markup or malformed text adjoining an evidence reference. Use plain banking prose with separated references.';
   if(/[{}\x60]|<\/?(?:analysis|think)>|<\|(?:analysis|final|assistant)\|>|\bJSON\s+(?:mode|schema|format|object)\b|\b(?:response|output)\s+(?:mode|schema|object)\b|\b(?:output|return)\s+only\s+(?:valid\s+)?JSON\b|\b(?:need|ensure|must)\s+(?:no|only)\s+(?:numeric|digits?|numbers?)\b|\b(?:must|need to)\s+(?:meet|follow|satisfy|match)\s+(?:the\s+)?(?:output\s+|response\s+)?format\b|\b(?:format requested object|(?:ensure|need) valid JSON|YIELD_[A-Z_]+)\b/i.test(reply))return 'The answer contains formatting remnants or model drafting instructions. Return only the customer-facing banking explanation.';
   const plain = reply.replace(/[*_`]/g, '').replace(/[\u2018\u2019]/g, "'");
+  if(/\b(?:the|a|an|your|this|that)\s+(?:SGD|USD|EUR|MYR|AUD|GBP|CNY|HKD|JPY|INR|CHF|S\$)\s*(?:[.!?](?=\s|$)|(?=\[E\d+\]|$))/i.test(plain))return 'The answer contains an incomplete currency phrase. Rewrite the whole sentence using the verified funding result; do not leave a currency label where an amount was removed.';
+  const prepared=results.findLast(r=>r.tool==='prepare_payment_draft')?.value;
+  if(prepared&&!prepared.complete){
+    const claims=plain.replace(/\b(?:no|neither|not any)\s+(?:(?:payment|transfer|bill|review)\s+)*(?:form|draft)\s+(?:(?:has|have|been|was|were|is|are|now)\s+)*(?:prepared|created|completed|ready)\b/gi,'[no ready draft]');
+    if(/\b(?:I|we)(?:'ve|\s+have)?\s+(?:(?:successfully|just|already|now)\s+)*(?:prepared|created|completed)\s+(?:(?:a|the|your|payment|transfer|bill|review)\s+)*(?:form|draft)\b|\b(?:form|draft)\s+(?:(?:has|have|been|was|were|is|are|now)\s+)+(?:ready|prepared|completed)\b/i.test(claims))return 'The payment draft is incomplete. Ask for the returned missing or corrected details; do not claim a form has been prepared or is ready.';
+  }
   const preview=results.find(r=>r.tool==='simulate_rule')?.value;
   if(preview?.assessed===0&&!/\b(?:no eligible|no (?:valid |recorded |eligible )?assessments|insufficient (?:eligible )?(?:history|data|coverage)|not enough (?:eligible )?(?:history|data|assessments))\b/i.test(plain))return 'There are no eligible assessments in the rule preview; explicitly state insufficient coverage instead of implying measured rule impact.';
   const histories=[report,...results.filter(r=>r.tool==='investigate_transaction').map(r=>r.value)].filter(Boolean).map(r=>r.history).filter(Boolean);
@@ -82,14 +88,14 @@ function narrativeIssue(reply, report, { results = [], evidence = [], requireCit
   // Accept only exact counts tied to a single retrieved reconciliation result
   // and their specific nouns. Unrelated numbers and incorrect totals still fail.
   qualitative=withoutReconciliationCounts(qualitative,results);
-  qualitative=withoutDraftChoiceCounts(qualitative,results);
+  qualitative=withoutInputChoiceCounts(qualitative,results);
   const draftEvidence=results.findLast(r=>r.tool==='prepare_payment_draft')?.value;
-  if(draftEvidence?.draft?.frequency==='once')qualitative=qualitative.replace(/\bone[ \u2010-\u2014-](?:off|time)\b/gi,'[nonrecurring]');
+  if(draftEvidence?.draft?.frequency==='once'||draftEvidence?.needsClarification)qualitative=qualitative.replace(/\bone[ \u2010-\u2014-](?:off|time)\b/gi,'[nonrecurring]');
   if(!requireCitations)qualitative=qualitative.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '');
   if (/\p{N}/u.test(qualitative)||/\b(?:SGD|USD|EUR|MYR|AUD|GBP|CNY|HKD)\s+(?=\p{L})(?!\p{Script=Latin})/u.test(qualitative)) return 'Numerical AI claims must be read from authoritative tool facts instead. Keep currency values in the application cards rather than spelling or translating them in the narrative.';
   // An imperative choice or interrogative pronoun is not a numerical bank fact.
   // Keep quantities elsewhere (including later in the same sentence) screened.
-  const quantities=qualitative.replace(/\b(?:(?:choose|select|pick|specify|provide|give|name|use)\s+(?:just\s+)?one|(?:which|each) one)\b/gi,'[choice]');
+  const quantities=qualitative.replace(/\b(?:(?:choose|select|pick|specify|provide|give|name|use|confirm)\s+(?:just\s+)?one|(?:which|each) one)\b/gi,'[choice]');
   if (/\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion)\b/i.test(quantities)) return 'Written numerical claims must be read from authoritative tool facts instead.';
   if (/\b(?:password|passcode|otp|pin|recovery code|api key|access token)\b/i.test(require('./guidance').credentialText(plain))) return 'Security credentials do not belong in agent interpretations.';
   const clearanceClaims=plain.replace(/\b(?:I|we)\s+(?:cannot|can't|can not)\s+(?:certify|confirm|establish|guarantee|determine|conclude)\s+(?:(?:compliance|sanctions clearance)\s+or\s+)?(?:that\s+)?(?:a|the|this|that|these|those)\s+compan(?:y|ies)\s+(?:is|are)\s+(?:(?:fully compliant|compliant|not sanctioned|sanctions[- ]free|cleared|safe to pay)(?:\s+(?:or|and)\s+)?)+/gi,'[unverified clearance]');

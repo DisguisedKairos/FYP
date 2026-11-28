@@ -49,6 +49,24 @@ test('Combined cash-flow questions recognize whether a business can pay without 
     assert.deepEqual(input.missing,[]);assert.equal(input.source.id,'1');assert.equal(input.deadline.date,'2026-11-30');assert.equal(input.amountCents,1000);
   }
 });
+
+test('Funding checks require one SGD amount, including abbreviated alternatives and foreign currencies',()=>{
+ const own=[{id:'1',name:'Operating savings',number:'1020001001'}];
+ for(const amount of ['SGD 5 or 50','5 or 50','SGD 5 or 5 or 50','SGD 5 or 5.001','SGD 5 or JPY 500','SGD 5 or INR 50','SGD 5 or CHF 50','SGD 5 or GBP 50','SGD 5 or \u00a3 50','SGD 5 or \u20ac 50','SGD 5 or US$ 50','SGD 5 in USD']){
+  const input=planning.details('Can I pay '+amount+' to Harbour Supplies from Operating savings by tomorrow?',own,NOW);
+  assert.ok(input.missing.length,amount);assert.equal(input.amountCents,undefined,amount);
+ }
+ for(const amount of ['SGD 5 or 5.00','SGD 5 or SGD 5.00']){
+  const input=planning.details('Can I pay '+amount+' to Harbour Supplies from Operating savings by tomorrow?',own,NOW);
+  assert.deepEqual(input.missing,[],amount);assert.equal(input.amountCents,500,amount);
+ }
+ const named=planning.details('Can I pay SGD 5 to GBP Logistics from Operating savings by tomorrow?',own,NOW);
+ assert.deepEqual(named.missing,[],'A company label is not a foreign-currency amount');
+ const previous={amountCents:500,sourceAccountId:'1',company:'Harbour Supplies',deadlineDate:'2026-11-13'};
+ for(const reply of ['USD','JPY','Use CHF instead.','The currency is EUR.']){
+  const input=planning.details(reply,own,NOW,previous);assert.equal(input.amountCents,undefined,reply);assert.ok(input.missing.some(s=>/foreign.currency/i.test(s)),reply);
+ }
+});
 test('Read-only funding continuations preserve entered fields but never replace invalid details or closed sources',()=>{
  const own=[{id:'1',name:'Operating savings',number:'1020001001'},{id:'2',name:'Reserve',number:'1020001002'}],previous={amountCents:100000,sourceAccountId:'1',company:'Harbour Supplies',deadlineDate:'2026-11-20'};
  const completed=planning.details('Use account 1020001002 as the source.',own,NOW,previous);

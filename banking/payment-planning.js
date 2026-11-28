@@ -5,6 +5,7 @@ const {snapshot}=require('./history');
 const {assertCurrentUser}=require('./auth');
 const {parseAmount,cents}=require('./ledger');
 const {liquidity}=require('./agents/reports');
+const {additionalAmounts,hasForeignAmount}=require('./payment-input');
 const DAY=86400000;
 const sgDay=value=>new Date(value+8*3600000).toISOString().slice(0,10);
 const iso=value=>new Date(value).toISOString();
@@ -57,16 +58,19 @@ function deadlineFor(message,now){
 }
 function details(message,accounts,now,previous=null){
   const missing=[],clean=message.trim().replace(/[!?]+$/,'');
-  let amountCents;
+  let amountCents,inputIssue;
   const monetary=[...clean.matchAll(/(?:\bSGD\s*|S\$\s*|\$\s*)([^\s]+)/gi),...clean.matchAll(/\bamount(?:\s+(?:is|of))?\s+([-+\d][^\s]*)/gi)];
   const bareAmount=previous&&previous.amountCents==null&&previous.sourceAccountId&&!accounts.some(a=>a.number===clean.replace(/[.!?]+$/,''))?clean.match(/^([-+\d][\d,.]*)[.!?]?$/)?.[1]:null;
-  const rawToken=monetary.length===1?monetary[0][1]:!monetary.length?clean.match(/\b(?:pay|payment of|send|transfer)\s+([-+\d][^\s]*)/i)?.[1]||bareAmount:null;
-  const token=rawToken?.replace(/[;:,.]$/,'');
-  const foreign=/\b(?:USD|EUR|MYR|AUD|GBP|CNY|HKD)\b|US\$/i.test(clean);
+  const bareMatch=!monetary.length?clean.match(/\b(?:pay|payment of|send|transfer)\s+([-+\d][^\s]*)/i):null;
+  const rawTokens=monetary.length?monetary.flatMap(match=>[match[1],...additionalAmounts(clean,match)]):bareMatch?[bareMatch[1],...additionalAmounts(clean,bareMatch)]:bareAmount?[bareAmount]:[];
+  const foreign=hasForeignAmount(clean);
   if(foreign)missing.push('Use SGD; foreign-currency payment amounts are not supported by this check.');
-  const hasAmount=monetary.length>0||Boolean(rawToken)||foreign||/\bamount\b/i.test(clean);
-  if(token && /^(?:\d{1,11}|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(token)){
-    try{amountCents=parseAmount(token.replace(/,/g,''));}catch{missing.push('Enter a positive SGD amount within the supported limit.');}
+  const hasAmount=rawTokens.length>0||foreign||/\bamount\b/i.test(clean);
+  if(rawTokens.length&&!foreign){
+    try{
+      const amounts=rawTokens.map(value=>{const token=value.replace(/[;:,.]$/,'');if(!/^(?:\d{1,11}|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(token))throw new Error('Invalid amount');return parseAmount(token.replace(/,/g,''));});
+      const count=new Set(amounts).size;if(count===1)amountCents=amounts[0];else inputIssue={field:'amount',count};
+    }catch{missing.push('Enter a positive SGD amount within the supported limit.');}
   }else if(!hasAmount&&Number.isSafeInteger(previous?.amountCents)&&previous.amountCents>0)amountCents=previous.amountCents;
   if(amountCents===undefined)missing.push('Give one proposed payment amount in SGD, with at most two decimal places.');
   const hasSource=/\b(?:from|using|use|source)\b/i.test(clean);
@@ -81,7 +85,7 @@ function details(message,accounts,now,previous=null){
   const hasDeadline=/\b(?:by|before|until|deadline|today|tomorrow|(?:this|current|next) month|month.end)\b|\b\d{4}-\d{2}|\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(clean);
   const deadline=!hasDeadline&&previous&&previous.deadlineDate===null?{error:'Specify a valid payment deadline.'}:deadlineFor(!hasDeadline&&previous?.deadlineDate?'by '+previous.deadlineDate:clean,now);
   if(deadline.error)missing.push(deadline.error);
-  return {source,company,amountCents,deadline:deadline.error?null:deadline,missing};
+  return {source,company,amountCents,deadline:deadline.error?null:deadline,missing,...(inputIssue?{inputIssue}:{})};
 }
 const NOTES=[
   'Past inflow and outflow use completed external entries only. Own-account transfers, opening funds, pending requests and rejected requests are excluded.',
@@ -119,7 +123,7 @@ async function assess(db,user,message,{now=Date.now,previous=null}={}){
         plan.status='unavailable';warnings=[{code:'coverage_unavailable',title:'The full payment scenario could not be checked.',message:'Choose a shorter deadline or review scheduled obligations separately; the scenario exceeds supported calculation limits.',checkedAt:generatedAt}];
       }
     }
-    return {complete:plan.complete,missing:plan.missing,paymentReadiness:plan,fundingWarnings:warnings,items:[],actions:[]};
+    return {complete:plan.complete,missing:plan.missing,...(input.inputIssue?{inputIssue:input.inputIssue}:{}),paymentReadiness:plan,fundingWarnings:warnings,items:[],actions:[]};
   });
 }
 function pendingContext(plan){
