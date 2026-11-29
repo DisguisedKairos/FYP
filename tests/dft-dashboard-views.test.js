@@ -27,6 +27,17 @@ test('An explicit inline chart type overrides preferences without changing saved
  assert.equal(views.messageOptions("Don't use a bar chart.",{chartType:'line'}).presentation.chartType,'line');
 });
 
+test('Quoted saved-chart labels cannot change chart type or refresh cadence',()=>{
+ for(const message of ['Save this chart as "Weekly summary".','Save this chart under "Line chart weekly".','Keep my "Weekly line chart" chart.','Save "Weekly line chart".','Save this chart as \u201cWeekly line chart\u201d.']){
+  const options=views.messageOptions(message,{chartType:'bar'});
+  assert.equal(options.presentation.chartType,'bar',message);assert.equal(options.refreshCadence,undefined,message);
+ }
+ const options=views.messageOptions('Save this chart as "Weekly line chart" and use a bar graph; do not refresh it weekly.',{chartType:'line'});
+ assert.equal(options.title,'Weekly line chart');assert.equal(options.presentation.chartType,'bar');assert.equal(options.refreshCadence,'manual');
+ const weekly=views.messageOptions('Save this chart as "Manual review" and refresh it weekly using a line chart.',{chartType:'bar'});
+ assert.equal(weekly.title,'Manual review');assert.equal(weekly.presentation.chartType,'line');assert.equal(weekly.refreshCadence,'weekly');
+});
+
 pg('Saving a displayed bar chart retains its style across weekly saving and reopening',async t=>{
  const f=await fixture(t,{http:false}),user=(await actors(f.db)).alex;
  await require('../banking/assistant-preferences').update(f.db,user,{chartType:'line'});
