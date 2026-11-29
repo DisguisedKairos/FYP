@@ -158,8 +158,10 @@ pg('Rule previews skip damaged or mismatched inputs without crashing or inventin
   const f=await fixture(t),client=f.client();await client.login();const source=(await client.dashboard()).accounts[0];
   const paid=await client.request('/api/payments',{method:'POST',body:{fromAccountId:source.id,billerId:'pub',reference:'RULE-INPUT',amount:'100',requestId:randomUUID()}});assert.equal(paid.status,200);
   const original=(await f.db.query('SELECT * FROM fraud_assessments WHERE id=$1',[paid.data.transaction.id])).rows[0],reviewer=(await actors(f.db)).reviewer,policy=await f.riskClient.getRules();
+  // Exercise damaged snapshots within the original assessment's window, not
+  // the database's sub-millisecond current-time boundary.
   for(const broken of [null,{...original.input_json,historySummary:null},{...original.input_json,transactionId:randomUUID()}]){
-    const id=randomUUID();await f.db.query('INSERT INTO fraud_assessments(id,user_id,source_account_id,payload_hash,policy_version,policy_json,input_json,result_json) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[id,original.user_id,source.id,original.payload_hash,original.policy_version,original.policy_json,JSON.stringify(broken),original.result_json]);
+    const id=randomUUID();await f.db.query('INSERT INTO fraud_assessments(id,user_id,source_account_id,payload_hash,policy_version,policy_json,input_json,result_json,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[id,original.user_id,source.id,original.payload_hash,original.policy_version,original.policy_json,JSON.stringify(broken),original.result_json,original.created_at]);
   }
   const before=await financialSnapshot(f.db),result=await reports.simulation(f.db,reviewer,{ruleId:'high_value',patch:{threshold:50},days:30});
   assert.equal(result.assessed,1);assert.equal(result.skipped,3);assert.equal(result.changed,1);assert.deepEqual(result.after,{allow:0,review:1,block:0});

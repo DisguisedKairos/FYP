@@ -343,6 +343,24 @@ pg('Ambiguous amount-only draft replies retain unchanged fields and cannot reuse
  assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);
 });
 
+pg('Quoted field replies keep the unfinished draft while an independent payment request starts fresh',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db),before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;
+ const agents=createAgents({db:f.db,now,model:provider(async messages=>{
+  const message=messages.find(m=>m.role==='user').content,steps=messages.filter(m=>m.role==='tool');
+  if(!steps.length)return call('get_payment_sources');
+  if(steps.length===1)return call('prepare_payment_draft',{kind:'transfer',requestQuote:message});
+  return reply('prepare_payment_draft',JSON.parse(steps.at(-1).content).data.complete?'The transfer form is ready for your review [E2].':'Please provide the missing or corrected draft details [E2].');
+ })});
+ const first=await agents.execute(user,'assistant',{message:'Prepare a transfer of SGD 5 from Liquidity reserve.'});assert.equal(first.actions.length,0);
+ const selected=await agents.execute(user,'assistant',{message:'To the Operating savings account instead.',previousRunId:first.runId});
+ const action=selected.actions.find(a=>a.type==='draft_transfer');assert.ok(action,'A quoted field reply must retain the unfinished amount and source');
+ const reserve=(await f.db.query("SELECT id::text FROM accounts WHERE number='1020001002'")).rows[0];
+ assert.equal(action.draft.fromAccountId,reserve.id);assert.equal(action.draft.toAccountNumber,'1020001001');assert.equal(action.draft.amount,'5.00');assert.equal(selected.narrativeWithheld,undefined);
+ const fresh=await agents.execute(user,'assistant',{message:'Prepare a transfer of SGD 7 to 1020002001.',previousRunId:first.runId});
+ const next=fresh.actions.find(a=>a.type==='draft_transfer');assert.ok(next);assert.notEqual(next.draft.fromAccountId,reserve.id);assert.equal(next.draft.toAccountNumber,'1020002001');assert.equal(next.draft.amount,'7.00');
+ assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);
+});
+
 pg('Completed funding checks support amount and deadline what-ifs without creating drafts or changing balances',async t=>{
  const f=await fixture(t,{http:false,now}),user=await actor(f.db),source=(await f.db.query('SELECT id::text,number FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0];
  const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;let selection={name:'check_payment_funds',args:{}};

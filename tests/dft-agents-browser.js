@@ -85,13 +85,16 @@ test('Assistant review actions carry the selected reserve and reordered recipien
  }};
  const {f,page}=await open(t,1280,'alex@greenlink.demo',{agentModel}),reserve=(await f.db.query("SELECT id::text FROM accounts WHERE number='1020001002'")).rows[0];
  const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,schedules=(await f.db.query('SELECT count(*) FROM scheduled_payments')).rows;
- async function review(message,route){
-  await visit(page,f.baseUrl,'/assistant');const count=await page.evaluate('document.querySelectorAll(".from-assistant").length');
-  await page.fill('#assistant-message',message);await page.click('#assistant-form button[type=submit]');
-  await page.waitFor('document.querySelectorAll(".from-assistant").length>'+count+' && document.querySelector("#assistant-form").getAttribute("aria-busy")==="false"');
+ async function review(message,route,start){
+  await visit(page,f.baseUrl,'/assistant');
+  async function ask(text){const count=await page.evaluate('document.querySelectorAll(".from-assistant").length');await page.fill('#assistant-message',text);await page.click('#assistant-form button[type=submit]');await page.waitFor('document.querySelectorAll(".from-assistant").length>'+count+' && document.querySelector("#assistant-form").getAttribute("aria-busy")==="false"');}
+  if(start){await ask(start);assert.equal(await page.evaluate('document.querySelectorAll(".from-assistant:last-child [data-assistant-action]").length'),0);}
+  await ask(message);
   await page.click('.from-assistant:last-child [data-assistant-action]');await page.waitFor('location.pathname==='+JSON.stringify(route)+' && document.querySelector("#amount")?.value==="5.00"');
   assert.equal(await page.evaluate('document.querySelector("#fromAccountId").value'),reserve.id);
  }
+ await review('To the Operating savings account instead.','/transfers','Prepare a transfer of SGD 5 from Liquidity reserve.');
+ assert.equal(await page.evaluate('document.querySelector("#toAccountNumber").value'),'1020001001');
  await review('Prepare a transfer of SGD 5 to the Operating savings account using my account Liquidity reserve description "Friday at 15:30".','/transfers');
  assert.equal(await page.evaluate('document.querySelector("#toAccountNumber").value'),'1020001001');
  assert.equal(await page.evaluate('document.querySelector("#description").value'),'Friday at 15:30');

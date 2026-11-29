@@ -257,6 +257,7 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
     }
     const allowed=Object.keys(properties).filter(name=>actor.role==='admin' || !['investigate_transaction','simulate_rule'].includes(name));
     const toolNames=conversational||requestGuidance?[]:allowed;
+    const draftFollowup=Boolean(previous.pendingDraft&&/^(?:SGD\b|S\$|\$|\d{10}$|[-+\d][\d.,eE+-]*$|(?:from|use|using|to|reference|ref|description|once|weekly|monthly|tomorrow)\b)/i.test(message.trim())&&assistantResponse.actionRequested(message,{action:'draft',legacy:true}));
     async function call(name,args){
       await validateSession();
       if(!toolNames.includes(name))throw new HttpError(403,'This agent tool is outside the permitted task.');
@@ -276,7 +277,9 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
         args=draftArgs;
         if(args.kind!==undefined&&!['transfer','bill','schedule'].includes(args.kind))throw new HttpError(400,'The model selected an unsupported draft kind.');
         const own=await accounts(acting),billers=(await db.query('SELECT id,name FROM billers')).rows;
-        const continuation=object(previous.pendingDraft)&&!requestQuote&&!DRAFT_INTENT.test(message);
+        // Quoting an actual missing-field reply must not turn it into a new
+        // instruction and discard the user's previously selected source.
+        const continuation=object(previous.pendingDraft)&&!DRAFT_INTENT.test(message)&&(!requestQuote||draftFollowup);
         let expected;
         try{expected=extractDraft(message,continuation?previous.pendingDraft:{kind:args.kind},own.accounts,billers,{now});}
         catch(error){
@@ -445,7 +448,6 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
       return output;
     }
     const explicitDraftRequest=DRAFT_INTENT.test(message)&&assistantResponse.actionRequested(message,{action:'draft',legacy:true});
-    const draftFollowup=Boolean(previous.pendingDraft&&/^(?:SGD\b|S\$|\$|\d{10}$|[-+\d][\d.,eE+-]*$|(?:from|use|using|to|reference|ref|description|once|weekly|monthly|tomorrow)\b)/i.test(message.trim())&&assistantResponse.actionRequested(message,{action:'draft',legacy:true}));
     const taskIssue=()=>{
       const wantsDraft=draftFollowup||Boolean(responseIntent?.mode==='banking_evidence'&&responseIntent.requiredTools.includes('prepare_payment_draft'))||(responseIntent?results.some(r=>r.tool==='get_payment_sources')&&explicitDraftRequest:explicitDraftRequest);
       const wantsFunds=responseIntent?responseIntent.mode==='banking_evidence'&&responseIntent.requiredTools.includes('check_payment_funds'):/\bafford\b/i.test(message);
