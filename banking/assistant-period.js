@@ -6,6 +6,7 @@ const DAY=86400000;
 const MONTHS='jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
 const names=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
 const QUARTERS=/\b(?:Q([1-4])\s*(?:of\s+)?(\d{4})?|(?:the\s+)?(first|second|third|fourth|[1-4](?:st|nd|rd|th)?)\s+quarter(?:\s+(?:of\s+)?(\d{4}))?)\b/gi;
+const CURRENCY_PREFIX=/(?:\b(?:SGD|USD|EUR|MYR|AUD|GBP|CNY|HKD|JPY|INR|CHF)|US\$|S?\$|[\u00a3\u00a5\u20ac])\s*(?:["'\u201c\u2018(]\s*)?$/i;
 const day=value=>new Date(value+8*3600000).toISOString().slice(0,10);
 const fail=()=>new HttpError(400,'Specify a valid start date and end date, for example 1 November 2026 to 19 November 2026 or 01/11/2026 to 19/11/2026 (DD/MM/YYYY). Dates are inclusive in Singapore time.');
 const format=(year,month,date)=>String(year).padStart(4,'0')+'-'+String(month).padStart(2,'0')+'-'+String(date).padStart(2,'0');
@@ -161,16 +162,17 @@ function withoutReportDates(text,periods){
   // Only returned period endpoints and exact full-quarter labels are exempt
   // from numerical-claim screening. Currency values remain financial claims.
   for(const date of explicitDates(expanded,years.length===1?Number(years[0]):0).reverse()){
-    if(valid.some(p=>date.value===p.from||date.value===p.to)&&!/(?:\bSGD|S?\$)\s*$/i.test(expanded.slice(0,date.index)))result=result.slice(0,date.index)+'[retrieved report date]'+result.slice(date.end);
+    if(valid.some(p=>date.value===p.from||date.value===p.to)&&!CURRENCY_PREFIX.test(expanded.slice(0,date.index)))result=result.slice(0,date.index)+'[retrieved report date]'+result.slice(date.end);
   }
   result=result.replace(QUARTERS,(label,digit,year,word,wordYear,offset,source)=>{
     const quarter=Number(digit||({first:1,second:2,third:3,fourth:4}[word?.toLowerCase()]||parseInt(word,10)));
     const selectedYear=Number(year||wordYear||(years.length===1?years[0]:0)),start=(quarter-1)*3+1;
-    if(!selectedYear||/(?:\bSGD|S?\$)\s*$/i.test(source.slice(0,offset)))return label;
+    if(!selectedYear||CURRENCY_PREFIX.test(source.slice(0,offset)))return label;
     const from=format(selectedYear,start,1),to=new Date(Date.UTC(selectedYear,start+2,0)).toISOString().slice(0,10);
     return valid.some(p=>p.from===from&&p.to===to)?'[retrieved report quarter]':label;
   });
-  return result.replace(new RegExp('\\b('+MONTHS+')\\s+(\\d{4})\\b','gi'),(label,month,year)=>{
+  return result.replace(new RegExp('\\b('+MONTHS+')\\s+(\\d{4})\\b','gi'),(label,month,year,offset,source)=>{
+    if(CURRENCY_PREFIX.test(source.slice(0,offset)))return label;
     const prefix=year+'-'+String(names.indexOf(month.slice(0,3).toLowerCase())+1).padStart(2,'0');
     return valid.some(p=>p.from.slice(0,7)<=prefix&&prefix<=p.to.slice(0,7))?'[retrieved report month]':label;
   });

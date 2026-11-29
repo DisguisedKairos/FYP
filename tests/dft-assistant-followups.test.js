@@ -456,3 +456,17 @@ pg('A wording repair cannot replace ambiguous amounts with empty currency choice
  })}).execute(user,'assistant',{message:'Prepare a transfer of SGD 10 or 50 to 1020002001.'});
  assert.equal(calls,4);assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(result.clarification,true);assert.equal(result.reply,'Please specify the intended payment amount [E1].');assert.deepEqual(result.actions,[]);
 });
+
+pg('Report-date exemptions cannot turn malformed currency amounts into an accepted balance',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db),before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;
+ for(const malformed of ['Your balance is USD 1 November 2026 [E1].','Your balance is SGD November 2026 [E1].']){
+  let calls=0;const model=provider(async()=>{
+   if(++calls===1)return call('get_finance_report');
+   if(calls===2)return reply('get_finance_report',malformed);
+   return {content:'Your finance report for the selected period is ready [E1].'};
+  });
+  const result=await createAgents({db:f.db,now,model}).execute(user,'assistant',{message:'Generate a finance report from 1 November 2026 to 25 November 2026.'});
+  assert.equal(calls,3);assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(result.reply,'Your finance report for the selected period is ready [E1].');assert.equal(result.financeReport.period.from,'2026-11-01');assert.equal(result.financeReport.period.to,'2026-11-25');
+ }
+ assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);
+});

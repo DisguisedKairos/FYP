@@ -124,12 +124,15 @@ test('Historical date captions accept only retrieved report endpoints in support
  const options={evidence,requireCitations:true,results:[{tool:'get_accounts',value:{period:{from:'2026-11-01',to:'2026-11-25'}}}]};
  for(const dates of ['2026-11-01 to 2026-11-25','1 November 2026 to 25 November 2026','November 1 to 25, 2026','1–25 November 2026','01/11/2026 to 25/11/2026','1 Nov to 25 Nov 2026'])assert.equal(narrativeIssue('Your opening and closing balances from '+dates+' are shown below [E1].',null,options),null,dates);
  for(const text of ['The report ends 26 November 2026 [E1].','The report ends 2025-11-25 [E1].','The balance is SGD 25 November 2026 [E1].','The report ends 25 November 2026 with SGD 999 [E1].','There are two accounts from 1–25 November 2026 [E1].'])assert.ok(narrativeIssue(text,null,options),text);
+ for(const currency of ['SGD','USD','GBP','JPY','CHF','US$','S$','$','\u00a3','\u00a5','\u20ac'])for(const caption of ['1 November 2026','November 2026','"1 November 2026"'])assert.ok(narrativeIssue('Your balance is '+currency+' '+caption+' [E1].',null,options),currency+' '+caption);
+ assert.equal(narrativeIssue('Your November 2026 report uses SGD [E1].',null,options),null);
 });
 
 test('Quarter captions match an exact retrieved full quarter without exempting other numerical claims',()=>{
  const options={evidence,requireCitations:true,results:[{tool:'get_company_activity',value:{period:{from:'2026-07-01',to:'2026-09-30'}}}]};
  for(const label of ['Q3 2026','Q3','third quarter of 2026','3rd quarter 2026'])assert.equal(narrativeIssue('Your activity dashboard for '+label+' is ready [E1].',null,options),null,label);
  for(const text of ['Your Q2 2026 dashboard is ready [E1].','Your Q3 2025 dashboard is ready [E1].','The balance is SGD Q3 2026 [E1].','The Q3 2026 report has three transactions [E1].'])assert.ok(narrativeIssue(text,null,options),text);
+ for(const currency of ['USD','JPY','CHF','\u20ac'])assert.ok(narrativeIssue('Your balance is '+currency+' Q3 2026 [E1].',null,options),currency);
  assert.ok(narrativeIssue('Your Q3 2026 dashboard is ready [E1].',null,{...options,results:[{tool:'get_company_activity',value:{period:{from:'2026-07-01',to:'2026-08-31'}}}]}));
 });
 
