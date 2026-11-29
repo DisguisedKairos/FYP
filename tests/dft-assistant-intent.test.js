@@ -162,7 +162,7 @@ test('Application instructions support general help without standing in for curr
  assert.equal(response.issue(intent,results),null);
  assert.match(response.issue({...intent,requiresResearch:true},results),/current public sources/);
  assert.match(response.issue({...intent,requiredTools:['get_accounts']},results),/get_accounts/);
- assert.deepEqual(response.format(tools,{evidenceTools:['get_application_help']}).schema.properties.mode.enum,['banking_evidence','general_banking']);
+ assert.deepEqual(response.format(tools,{evidenceTools:['get_application_help']}).schema.properties.mode.enum,['general_banking']);
  assert.deepEqual(response.format(tools,{evidenceTools:['get_application_help','get_accounts']}).schema.properties.mode.enum,['banking_evidence']);
 });
 
@@ -186,6 +186,7 @@ pg('Application help remains role-specific, read-only and available during wordi
    if(!evidence)return call('get_application_help');
    const data=JSON.parse(evidence.content).data;
    assert.match(data.text,/Save to My dashboard/);
+   assert.match(data.text,/Rename account/);assert.match(data.text,/Download CSV and Download PDF/);assert.match(data.text,/AI audit log is available only to bank administrators/);
    if(user.role==='admin')assert.match(data.text,/Run AI scan/);else assert.match(data.text,/Customers do not have a Fraud monitoring page/);
    if(!available.length){repaired++;return {content:'Use Save to My dashboard on the chart, then reopen it from My dashboard. Nothing has been saved by this explanation [E1].'};}
    return answer('general_banking','Save the chart in 2 steps [E1].',['get_application_help']);

@@ -38,6 +38,10 @@ test('Quoted saved-chart labels cannot change chart type or refresh cadence',()=
  assert.equal(weekly.title,'Manual review');assert.equal(weekly.presentation.chartType,'line');assert.equal(weekly.refreshCadence,'weekly');
 });
 
+test('Chart-style corrections use the last affirmative choice and leave negated styles unapplied',()=>{
+ for(const [message,expected] of [["Don't use a bar chart; use a line chart.",'line'],["Don't display it as a line chart.",'bar'],['Show it as a bar graph, then use a line chart instead.','line'],['Show it as a line chart, then as a table.','table'],['Not a line graph, please.','bar']])assert.equal(views.messageOptions(message,{chartType:'bar'}).presentation.chartType,expected,message);
+});
+
 pg('Saving a displayed bar chart retains its style across weekly saving and reopening',async t=>{
  const f=await fixture(t,{http:false}),user=(await actors(f.db)).alex;
  await require('../banking/assistant-preferences').update(f.db,user,{chartType:'line'});

@@ -97,8 +97,11 @@ async function remove(db,user,id){return db.transaction(async client=>{await ass
 function messageOptions(message,{chartType='bar'}={}){
  const options={presentation:{...DEFAULT_PRESENTATION,chartType}};
  const instructions=message.replace(/\b(?:as|under|named|called|title(?:d)?|save|keep|bookmark|pin|store|open|reopen)\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\u201c[^\u201d\r\n]*\u201d|\u2018[^\u2019\r\n]*\u2019)|\b(?:my|the|this|that)\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\u201c[^\u201d\r\n]*\u201d|\u2018[^\u2019\r\n]*\u2019)\s+(?:chart|dashboard|view|graph)\b/gi,'[label]').replace(/\u2019/g,"'");
- const chart=instructions.match(/\b(bar|line)\s+(?:chart|graph)\b|\b(?:as|in)\s+(?:a\s+)?(table)\b/i);
- if(chart&&!/\b(?:do not|don't|dont|never|no)\s+(?:use\s+)?(?:(?:a|the)\s+)?$/i.test(instructions.slice(0,chart.index)))options.presentation.chartType=(chart[1]||chart[2]).toLowerCase();
+ for(const chart of instructions.matchAll(/\b(bar|line)\s+(?:chart|graph)\b|\b(?:as|in)\s+(?:a\s+)?(table)\b/gi)){
+  const prefix=instructions.slice(0,chart.index);
+  const negated=/\b(?:do not|don't|dont|never|no|not)\s+(?:(?:use|show|display|render|make|draw|switch|change|convert)\s+)?(?:(?:it|this|that|the chart|the graph)\s+)?(?:(?:as|in|to)\s+)?(?:(?:a|the)\s+)?$|\b(?:instead of|rather than)\s+(?:(?:a|the)\s+)?$/i.test(prefix);
+  if(!negated)options.presentation.chartType=(chart[1]||chart[2]).toLowerCase();
+ }
  const named=message.match(/\bas\s+(?:"([^"]{2,80})"|\u201c([^\u201d]{2,80})\u201d|'([^']{2,80})'|\u2018([^\u2019]{2,80})\u2019)/i);if(named)options.title=titleFor(named.slice(1).find(value=>value!==undefined));
  const noWeekly=/\b(?:do not|don't|never|without)\s+(?:\w+\s+){0,3}(?:refresh|refreshing|update|updating)\b.{0,30}\b(?:weekly|every week)\b|\bno weekly refresh\b/i.test(instructions);
  if(noWeekly)options.refreshCadence='manual';else if(/\bweekly\b|\bevery week\b/i.test(instructions))options.refreshCadence='weekly';
