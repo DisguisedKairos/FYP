@@ -279,7 +279,16 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
         const continuation=object(previous.pendingDraft)&&!requestQuote&&!DRAFT_INTENT.test(message);
         let expected;
         try{expected=extractDraft(message,continuation?previous.pendingDraft:{kind:args.kind},own.accounts,billers,{now});}
-        catch(error){draftProblem=draftDetails(error);}
+        catch(error){
+          draftProblem=draftDetails(error);
+          // Preserve unchanged fields only for an amount-only correction. The
+          // disputed amount must be cleared, never reused as an implicit choice.
+          const remaining=message.replace(/\b(?:SGD|amount|is|of|or|and|maybe|perhaps|possibly|alternatively|about|around|approximately|instead|please)\b|S\$|\$/gi,'');
+          if(continuation&&draftProblem.inputIssue?.field==='amount'&&!/[^\d\s.,!?;:+-]/.test(remaining)){
+            const retained={...previous.pendingDraft};delete retained.amount;
+            draftProblem={...draftProblem,draft:retained,missing:[error.message,'amount','Other previously entered draft details have been kept. Please specify the intended SGD amount.']};
+          }
+        }
         // Models sometimes repeat defaults applied by prepareDraft itself.
         // Accept only those exact defaults; missing amount/payee details and
         // a different source account must never be inferred by the model.

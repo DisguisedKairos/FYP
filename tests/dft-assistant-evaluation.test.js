@@ -92,7 +92,7 @@ test('Single-payment form wording is supported only by the retrieved recurrence'
 });
 
 test('Removing monetary values cannot leave a broken currency sentence in the assistant answer',()=>{
- for(const text of ['The SGD . [E1] This is a funding scenario.','Your SGD [E1]','The CHF.'])assert.ok(narrativeIssue(text,null,{evidence,requireCitations:true}),text);
+ for(const text of ['The SGD . [E1] This is a funding scenario.','Your SGD [E1]','The CHF.','Please clarify whether you intend to pay SGD or SGD . [E1]','The amount is SGD. [E1]','Do you intend to send SGD [E1]','Please pay $. [E1]'])assert.ok(narrativeIssue(text,null,{evidence,requireCitations:true}),text);
  for(const text of ['This funding check supports SGD [E1].','Payments use SGD. [E1]','The SGD payment can be covered by the available source funds [E1].'])assert.equal(narrativeIssue(text,null,{evidence,requireCitations:true}),null,text);
 });
 

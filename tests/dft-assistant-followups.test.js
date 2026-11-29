@@ -321,6 +321,28 @@ pg('Date and compound-payment ambiguities clarify while ordinary account follow-
  assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);assert.equal(Number((await f.db.query('SELECT count(*) FROM scheduled_payments')).rows[0].count),0);
 });
 
+pg('Ambiguous amount-only draft replies retain unchanged fields and cannot reuse the disputed amount',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db),before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;
+ const model=provider(async messages=>{
+  const steps=messages.filter(m=>m.role==='tool');if(!steps.length)return call('get_payment_sources');
+  if(steps.length===1)return call('prepare_payment_draft',{kind:'transfer'});
+  const value=JSON.parse(steps.at(-1).content).data;
+  return reply('prepare_payment_draft',value.complete?'The transfer form is ready for your review [E2].':'Please provide the missing or corrected draft details [E2].');
+ }),agents=createAgents({db:f.db,model,now});
+ const first=await agents.execute(user,'assistant',{message:'Prepare a transfer of SGD 5 from Liquidity reserve.'});assert.equal(first.actions.length,0);
+ const ambiguous=await agents.execute(user,'assistant',{message:'SGD 10 or maybe 50',previousRunId:first.runId});assert.equal(ambiguous.clarification,true);assert.equal(ambiguous.actions.length,0);assert.equal(ambiguous.narrativeWithheld,undefined);
+ const stored=(await agents.detail(user,ambiguous.runId)).steps.at(-1).result.draft;
+ assert.equal(stored.amount,undefined);assert.equal(stored.fromAccountId,(await f.db.query("SELECT id::text FROM accounts WHERE number='1020001002'")).rows[0].id);
+ const recipient=await agents.execute(user,'assistant',{message:'To 1020001001 instead.',previousRunId:ambiguous.runId});assert.equal(recipient.actions.length,0);assert.equal(recipient.narrativeWithheld,undefined);
+ const incomplete=(await agents.detail(user,recipient.runId)).steps.at(-1).result;assert.equal(incomplete.complete,false);assert.ok(incomplete.missing.includes('amount'));assert.equal(incomplete.draft.toAccountNumber,'1020001001');
+ const corrected=await agents.execute(user,'assistant',{message:'SGD 10',previousRunId:recipient.runId});assert.equal(corrected.narrativeWithheld,undefined);
+ const action=corrected.actions.find(a=>a.type==='draft_transfer');assert.ok(action);assert.equal(action.draft.amount,'10.00');assert.equal(action.draft.fromAccountId,stored.fromAccountId);assert.equal(action.draft.toAccountNumber,'1020001001');
+ for(const message of ['SGD 10 or 50 to 1020002001','Prepare a transfer of SGD 10 or 50 to 1020002001']){
+  const result=await agents.execute(user,'assistant',{message,previousRunId:first.runId});assert.equal(result.actions.length,0);assert.equal((await agents.detail(user,result.runId)).steps.at(-1).result.draft,null,'A changed recipient or independent request cannot inherit prior financial fields');
+ }
+ assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);
+});
+
 pg('Completed funding checks support amount and deadline what-ifs without creating drafts or changing balances',async t=>{
  const f=await fixture(t,{http:false,now}),user=await actor(f.db),source=(await f.db.query('SELECT id::text,number FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0];
  const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;let selection={name:'check_payment_funds',args:{}};
@@ -404,4 +426,15 @@ pg('Balance placeholder text is repaired using the retrieved evidence rather tha
   return {content:'Your current balances are shown in the account details below [E1].'};
  })}).execute(user,'assistant',{message:'Show my current balances.'});
  assert.equal(calls,3);assert.equal(result.narrativeWithheld,undefined);assert.doesNotMatch(result.reply,/opening balance\]/);
+});
+
+pg('A wording repair cannot replace ambiguous amounts with empty currency choices',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db);let calls=0;
+ const result=await createAgents({db:f.db,now,model:provider(async()=>{
+  if(++calls===1)return call('prepare_payment_draft',{kind:'transfer',requestQuote:'Prepare a transfer of SGD 10 or 50 to 1020002001.'});
+  if(calls===2)return reply('prepare_payment_draft','Please choose SGD ten or SGD fifty [E1].');
+  if(calls===3)return {content:'Please clarify whether you intend to pay SGD or SGD . [E1]'};
+  return {content:'Please specify the intended payment amount [E1].'};
+ })}).execute(user,'assistant',{message:'Prepare a transfer of SGD 10 or 50 to 1020002001.'});
+ assert.equal(calls,4);assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(result.clarification,true);assert.equal(result.reply,'Please specify the intended payment amount [E1].');assert.deepEqual(result.actions,[]);
 });
