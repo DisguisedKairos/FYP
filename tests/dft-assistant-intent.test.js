@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const response=require('../banking/agents/response'),{createOpenAIModel}=require('../banking/agents/openai');
 const {createAgents}=require('../banking/agents'),{fixture}=require('./dft-helpers');
-const tools=['get_accounts','get_schedules','get_banking_context','get_application_help','get_finance_report','search_transactions','get_company_activity','project_liquidity','check_payment_funds','analyze_news_insights','simulate_rule','investigate_transaction','get_related_payments','research_public_company'];
+const tools=['get_accounts','get_payment_sources','get_schedules','get_banking_context','get_application_help','discard_pending_draft','prepare_payment_draft','get_finance_report','search_transactions','get_company_activity','project_liquidity','check_payment_funds','analyze_news_insights','simulate_rule','investigate_transaction','get_related_payments','research_public_company'];
 const answer=(mode,reply,requiredTools=[],requiresResearch=false)=>response.parse(JSON.stringify({mode,reply,requiredTools,requiresResearch}),tools);
 const call=(name,args={})=>({role:'assistant',content:'',tool_calls:[{function:{name,arguments:args}}]});
 const provider=chat=>({mode:'openai',model:'gpt-6-luna',inspect:async()=>({available:true}),chat});
@@ -641,4 +641,30 @@ pg('Missing read context can ask for details and repeated invalid context stays 
  calls=0;
  await assert.rejects(createAgents({db:f.db,model:provider(async()=>{calls++;return call('search_transactions',{reusePrevious:true});})}).execute(user,'assistant',{message:'Show the same company for another month.'}),e=>e.status===400);
  assert.equal(calls,2);
+});
+
+pg('Discarding an unfinished chat draft clears its context without changing payments or schedules',async t=>{
+ const f=await fixture(t,{http:false}),user=await actor(f.db),source=(await f.db.query('SELECT number FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0];
+ const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;
+ const agents=createAgents({db:f.db,model:provider(async messages=>{
+  const question=messages.find(m=>m.role==='user').content,steps=messages.filter(m=>m.role==='tool');
+  if(question.startsWith('Prepare')){
+   if(!steps.length)return call('get_payment_sources');
+   if(steps.length===1)return call('prepare_payment_draft',{kind:'transfer',requestQuote:question});
+   return answer('banking_evidence','Please provide the recipient for this unfinished transfer draft [E2].',['get_payment_sources','prepare_payment_draft']);
+  }
+  if(!steps.length)return call('discard_pending_draft',{requestQuote:question});
+  return answer('banking_evidence','The unfinished chat draft is cleared. Submitted payments and saved schedules are unchanged [E1].',['discard_pending_draft']);
+ })});
+ const first=await agents.execute(user,'assistant',{message:'Prepare a transfer of SGD 10 from '+source.number+'.'});
+ assert.ok((await f.db.query('SELECT context_json FROM agent_runs WHERE id=$1',[first.runId])).rows[0].context_json.pendingDraft);
+ await assert.rejects(agents.execute(user,'assistant',{message:'Do not discard that draft.',previousRunId:first.runId}),e=>e.status===400);
+ const next=await agents.execute(user,'assistant',{message:'Forget that transfer draft; I do not want to prepare it.',previousRunId:first.runId});
+ assert.equal(next.narrativeWithheld,undefined,next.narrativeIssue);assert.deepEqual(next.actions,[]);assert.deepEqual(next.steps.map(s=>s.tool),['discard_pending_draft']);
+ assert.equal((await f.db.query('SELECT context_json FROM agent_runs WHERE id=$1',[next.runId])).rows[0].context_json.pendingDraft,null);
+ await assert.rejects(createAgents({db:f.db,model:provider(async()=>call('prepare_payment_draft',{kind:'transfer'}))}).execute(user,'assistant',{message:'To 1020001002.',previousRunId:next.runId}),e=>e.status===400);
+ const stored=(await f.db.query('SELECT arguments_json,result_json FROM agent_tool_calls WHERE run_id=$1',[next.runId])).rows[0];assert.deepEqual(stored.arguments_json,{});assert.equal(stored.result_json.pendingDraftCleared,true);
+ assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);assert.equal((await f.db.query('SELECT count(*)::int AS n FROM scheduled_payments')).rows[0].n,0);
+ for(const message of ['How do I discard this draft?','Do not forget the draft.'])assert.equal(response.actionRequested(message,{action:'discard',requestQuote:message}),false,message);
+ assert.throws(()=>response.actionRequested('Find receipts with description "discard this draft".',{action:'discard',requestQuote:'discard this draft'}),e=>e.status===400);
 });

@@ -79,7 +79,7 @@ function actionRequested(message,{action,requestQuote,legacy=false,draftFieldRep
  // These are vetoes for explanatory or explicitly deferred requests, not a
  // vocabulary that an affirmative request has to match.
  const explanation=/^(?:(?:please|can you|could you|would you)\s+)*(?:explain\b|tell me how\b|show me how\b|walk me through\b|how\s+(?:do|can|should|would|to)\b|what happens\b|why\b)/i.test(instructions)||/\b(?:just|only)\s+(?:explain\b|describe\b|show me how\b|tell me how\b|walk me through\b|ask(?:ing)?\s+(?:how|about)\b)/i.test(instructions);
- const verbs=action==='save'?'save|saving|bookmark|keep|keeping|add|pin|store|hang on':action==='review'?'flag|review|investigate|request|check|open':'prepare|create|draft|make|set up|put together';
+ const verbs=action==='discard'?'discard|clear|forget|remove|abandon|cancel':action==='save'?'save|saving|bookmark|keep|keeping|add|pin|store|hang on':action==='review'?'flag|review|investigate|request|check|open':'prepare|create|draft|make|set up|put together';
  const denied=new RegExp('\\b(?:do not|don\'t|dont|never|without)\\s+(?:\\w+\\s+){0,2}(?:'+verbs+')\\b','i').test(instructions)||/\bnot (?:now|yet|today)\b/.test(instructions);
  if(explanation||denied)return false;
  if(requestQuote!==undefined){

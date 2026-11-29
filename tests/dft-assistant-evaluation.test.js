@@ -527,3 +527,17 @@ test('Reconciliation distinguishes matched ledger balances from operational exce
  assert.match(narrativeIssue('No discrepancies were found; review the notification exceptions [E1].',null,{...options,results:[{tool:'reconcile_accounts',value:{discrepancies:[{}],failedSchedules:[],notificationExceptions:[{}]}}]}),/exceptions/);
  assert.match(narrativeIssue('Everything is clear [E1].',null,{...options,results:[{tool:'reconcile_accounts',value:{discrepancies:[],failedSchedules:[],notificationExceptions:[{}]}}]}),/exceptions|operational/);
 });
+
+test('A rule preview can explain missing assessed payment records without requiring a fixed phrase',()=>{
+ const options={results:[{tool:'simulate_rule',value:{assessed:0}}],evidence,requireCitations:true};
+ for(const text of ['The preview found no assessed payment records in the selected period, so the historical impact is unknown [E1].','There are no assessed transactions available for comparison; the impact is unknown [E1].'])assert.equal(narrativeIssue(text,null,options),null,text);
+ for(const text of ['The preview had no impact [E1].','The proposed threshold is safe to apply [E1].'])assert.ok(narrativeIssue(text,null,options),text);
+});
+
+test('Draft-clearing claims require a successful conversation receipt and do not block workflow explanations',()=>{
+ const text='The unfinished chat draft is cleared [E1].';
+ for(const results of [[],[{tool:'get_application_help',value:{}}],[{tool:'discard_pending_draft',value:{pendingDraftCleared:false}}]])assert.match(narrativeIssue(text,null,{results,evidence,requireCitations:true}),/clearing receipt/);
+ assert.equal(narrativeIssue(text,null,{results:[{tool:'discard_pending_draft',value:{pendingDraftCleared:true}}],evidence,requireCitations:true}),null);
+ assert.equal(narrativeIssue('An unfinished draft can be cleared by asking the assistant [E1].',null,{evidence,requireCitations:true}),null);
+ assert.equal(narrativeIssue('No unfinished draft was cleared [E1].',null,{evidence,requireCitations:true}),null);
+});
