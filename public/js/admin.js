@@ -13,12 +13,22 @@ function modelCard() {
   const m=remote.data;
   return '<section class="panel model-card"><div class="section-heading"><h2>AI fraud scoring</h2><span class="tag">'+esc(m.modelName)+'</span></div><p>'+esc(m.scoreMeaning)+'</p><p>Every new AI score requires inference from the configured AI provider. No trained baseline or simulated score is substituted.</p><ul>'+m.limitations.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul><details><summary>AI provider provenance</summary><pre class="metadata-json">'+esc(JSON.stringify(m,null,2))+'</pre></details></section>';
 }
-export function fraudPage() {
-  if (state.user?.role !== 'admin') return '';
-  return heading('A clearer view of risk.', 'Review flagged requests with explanations and a separate decision maker.', `<button type="button" class="button secondary" data-action="reload-page">${icon('activity')}<span>Refresh queue</span></button>`) + `<div class="notice">An administrator can review another user’s request. You cannot approve or reject your own payment. No funds move while a request awaits review.</div>` + fraudCasesPanel() + `<div class="risk-layout">` + remoteContent('fraud', result => {
+function reviewQueuePanel(){
+  return remoteContent('fraud', result => {
     const reviews = result.reviews || [];
     return `<section class="panel review-queue"><div class="section-heading"><h2>Awaiting independent review</h2><span class="tag">${reviews.length} request${reviews.length === 1 ? '' : 's'}</span></div>${reviews.length ? `<div class="review-queue-list">${reviews.map(t => `<article class="review-queue-item"><div class="review-queue-heading"><span class="quick-action-icon">${icon('shield')}</span><div><h3>${esc(t.description)}</h3><p>${esc(t.maker?.name || 'Account holder')} · ${esc(t.maker?.email || '')}</p></div><strong>${money(Math.abs(t.amountCents))}</strong></div><div class="review-queue-meta"><span>${fullDate(t.createdAt)}</span><span>Risk score ${esc(t.risk?.score ?? '—')}</span>${statusPill(t.status)}</div><button type="button" class="button secondary" data-review-transaction="${esc(t.id)}" ${sameId(t.maker?.id,state.user.id) ? 'disabled' : ''}>Review request ${icon('arrow')}</button></article>`).join('')}</div>` : `<div class="empty-state">${icon('shield')}<h3>The review queue is clear.</h3><p>Requests from other users that need a decision will appear here.</p></div>`}</section>`;
-  }) + modelCard() + '</div>' + modelActivityPanel(state.remote.modelActivity);
+  }).replace(/^<([a-z][\w-]*)\b/i,'<$1 data-fraud-reviews');
+}
+export function renderFraudPanel(key){
+  if(state.user?.role!=='admin'||state.signingOut||state.route.page!=='fraud'||modal.open)return false;
+  const panels={fraud:['[data-fraud-reviews]',reviewQueuePanel],model:['.model-card',modelCard],modelActivity:['[data-fraud-model-activity]',()=>modelActivityPanel(state.remote.modelActivity)]},entry=panels[key];
+  if(!Array.isArray(entry))return false;
+  const target=document.querySelector(entry[0]);if(!target)return false;
+  target.outerHTML=entry[1]();return true;
+}
+export function fraudPage() {
+  if (state.user?.role !== 'admin') return '';
+  return heading('A clearer view of risk.', 'Review flagged requests with explanations and a separate decision maker.', `<button type="button" class="button secondary" data-action="reload-page">${icon('activity')}<span>Refresh queue</span></button>`) + `<div class="notice">An administrator can review another user’s request. You cannot approve or reject your own payment. No funds move while a request awaits review.</div>` + fraudCasesPanel() + `<div class="risk-layout">` + reviewQueuePanel() + modelCard() + '</div>' + modelActivityPanel(state.remote.modelActivity);
 }
 export function rulesPage() {
   if (state.user?.role !== 'admin') return '';

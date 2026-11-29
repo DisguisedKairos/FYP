@@ -90,3 +90,21 @@ test('Staff notification links open the saved investigation and an outdated case
   assert.deepEqual(await page.evaluate("import('/js/core.js').then(m=>({page:m.state.fraudCaseFilters.page,visible:document.querySelectorAll('[data-fraud-case]').length}))"),{page:1,visible:1});
   assert.match(await page.evaluate('document.querySelector("[data-fraud-cases] .pagination").textContent'),/Page 1 of 1/);assert.deepEqual(page.errors,[]);
 });
+
+test('A late model panel preserves the review button during an actual pointer click',async t=>{
+ const f=await fixture(t,{assessModel:modelStub(80)}),client=f.client();await client.login();const account=(await client.dashboard()).accounts[0];
+ const paid=await client.request('/api/payments',{method:'POST',body:{fromAccountId:account.id,billerId:'pub',reference:'POINTER-REVIEW',amount:'1.00',requestId:randomUUID()}});assert.equal(paid.status,200);
+ await require('../banking/fraud-cases').scan(f.db,f.riskClient,{force:true,transactionId:paid.data.transaction.id});
+ const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,page=await launchChrome(t,{width:1280,height:900});
+ await page.navigate(f.baseUrl+'/login');await page.waitFor('!!document.querySelector("#email")');await page.fill('#email','reviewer@greenlink.demo');await page.fill('#password','Greenlink123!');await page.click('#auth-form button[type=submit]');await page.waitFor('!!document.querySelector(".app-shell")');
+ await page.evaluate("window.originalHeldFetch=window.fetch;window.fetch=async(...args)=>{const response=await window.originalHeldFetch(...args);if(String(args[0])==='/api/fraud/model')await new Promise(resolve=>window.releaseHeldModel=resolve);return response;};");
+ await page.click('[data-nav=fraud]');await page.waitFor("import('/js/core.js').then(({state})=>!!state.remote.fraud?.data&&!!state.remote.fraudCases?.data&&!!state.remote.modelActivity?.data&&typeof window.releaseHeldModel==='function')");
+ const point=await page.evaluate("(()=>{const button=window.pressedCaseButton=document.querySelector('[data-fraud-case]');button.scrollIntoView({block:'center',behavior:'instant'});const rect=button.getBoundingClientRect();return {x:rect.x+rect.width/2,y:rect.y+rect.height/2};})()");
+ await page.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
+ await page.evaluate('window.fetch=window.originalHeldFetch;window.releaseHeldModel()');await page.waitFor('document.querySelector(".model-card")?.textContent.includes("controlled-openai")');
+ const retained=await page.evaluate('window.pressedCaseButton.isConnected');
+ await page.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
+ assert.equal(retained,true,'Loading unrelated model information must preserve the pressed review button');
+ await page.waitFor('!!document.querySelector("#modal[open] [data-claim-fraud-case]")');
+ assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);assert.deepEqual(page.errors,[]);
+});

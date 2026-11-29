@@ -74,7 +74,9 @@ export async function loadExtras(page, { force = false } = {}) {
           if (error.status === -1 || !active() || await recoverSession(error) || !active()) return;
           state.remote[key] = { error:error.message };
         }
-        if (active() && state.route.page === page && !modal.open) ui.render();
+        if (active() && state.route.page === page && !modal.open) {
+          if(!ui.renderFraudPanel?.(key))ui.render();
+        }
       };
       try {
         await Promise.all([read('fraud','/fraud/reviews'), ui.loadFraudCases?.(),
