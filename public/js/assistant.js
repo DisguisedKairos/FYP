@@ -42,10 +42,13 @@ function itemContent(item) {
   return '<li><div><strong>'+esc(label)+'</strong>'+(detail?'<small>'+esc(detail)+'</small>':'')+(Array.isArray(item.reasons)?'<ul>'+item.reasons.map(reason=>'<li>'+esc(reason)+'</li>').join('')+'</ul>':'')+'</div>'+(value!==''?'<span>'+esc(value)+'</span>':'')+'</li>';
 }
 function requestedEvidenceDisplay(text) {
+  const instructions=text.replace(/[\u2018\u2019]/g,"'").replace(/\b(?:as|under|named|called|title(?:d)?|reference|ref|description|save|keep|bookmark|pin|store|open|reopen)\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\u201c[^\u201d\r\n]*\u201d)|\b(?:my|the|this|that)\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\u201c[^\u201d\r\n]*\u201d)\s+(?:chart|dashboard|view|graph)\b/gi,'[label]');
   const target='(?:(?:the|my|your|supporting)\\s+)*evidence(?:\\s+(?:tab|section|panel|details))?';
   const directives=new RegExp("\\b(?:(do not|don't|dont|never|not)\\s+)?(?:(collapse|minimize|minimise|hide|expand|show|open|include)\\s+(?:me\\s+)?"+target+'|(?:keep|leave)\\s+'+target+'\\s+(open|expanded|visible|closed|collapsed|minimized|minimised|hidden))','gi');
   let expanded;
-  for(const match of text.replace(/[\u2018\u2019]/g,"'").matchAll(directives)){
+  for(const match of instructions.matchAll(directives)){
+    const clause=instructions.slice(0,match.index).split(/[.!?;]/).at(-1);
+    if(/\b(?:how\s+(?:do|can|could|should|would|to)\b|what\s+(?:do|does|is|are|would|happens)\b|(?:can|could|should|would|may)\s+(?:i|we)\b|(?:show|tell)\s+me\s+how\b|explain\s+how\b|walk\s+me\s+through\b)/i.test(clause))continue;
     expanded=!/^(?:collapse|minimize|minimise|hide|closed|collapsed|minimized|minimised|hidden)$/i.test(match[2]||match[3]);
     if(match[1])expanded=!expanded;
   }
