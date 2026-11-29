@@ -47,4 +47,8 @@ function guidanceFor(message, actor, context = {}) {
 function missingEvidenceReply(message) {
   return bankingEnquiry(message) ? 'This is a supported banking enquiry, but its verified records were not retrieved. Please retry the question or use the relevant banking screen; no banking conclusion can be drawn from this attempt.' : 'That request is outside the scope of this banking app. What banking task can I help you with?';
 }
-module.exports = { SAFE_SECURITY_HELP, credentialText, bankingEnquiry, guidanceFor, missingEvidenceReply };
+function workflowHelp(role){
+  const common=' For app-usage questions only, use these verified controls. An unsaved chart in chat has a Save to My dashboard button and a My dashboard link. Users can also ask the assistant to save the displayed chart with their chosen title. Saved charts can be reopened from My dashboard or through the assistant. Do not invent a bookmark button or a generic payment-review option. Explaining a workflow never saves a chart, prepares a payment or flags a transaction.';
+  return common+(role==='admin'?' Staff inspect recorded suspicious activity through Fraud monitoring and its Run AI scan control, then inspect and independently review the saved investigation. Payment authorization uses its separate queue; an AI flag is not a payment decision.':' Customers can open a receipt in Activity to find its Transaction ID and ask the assistant to check that owned outgoing payment for suspicious activity. The assistant can request human review only when supported payment-specific concerns qualify. Bank staff make the independent decision. Customers do not have a Fraud monitoring page or a payment-review button.');
+}
+module.exports = { SAFE_SECURITY_HELP, credentialText, bankingEnquiry, guidanceFor, missingEvidenceReply, workflowHelp };

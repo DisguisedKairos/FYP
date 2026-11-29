@@ -79,6 +79,55 @@ pg('Chart pin requests reach the model unchanged while appended credentials neve
  assert.equal(pinned.sensitiveInput,undefined);assert.equal(pinned.companyDashboard.savedView.id,result.companyDashboard.savedView.id);assert.equal(calls,6);
 });
 
+pg('An explanation-only save request cannot persist a dashboard even when the planner calls the save tool',async t=>{
+ const f=await fixture(t,{http:false}),user=await actor(f.db);let explain=false;
+ const model=provider(async messages=>{
+  if(!messages.some(m=>m.role==='tool'))return explain?call('save_company_dashboard',{requestQuote:'save this chart'}):call('get_company_activity');
+  return {content:'The requested chart is shown below [E1].'};
+ }),agents=createAgents({db:f.db,model});
+ const chart=await agents.execute(user,'assistant',{message:'Show my transaction activity as a chart.'});explain=true;
+ const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;
+ await assert.rejects(agents.execute(user,'assistant',{message:"Don't make changes, just show me how to save this chart.",previousRunId:chart.runId}),e=>e.status===400);
+ assert.equal((await f.db.query('SELECT count(*)::int AS n FROM saved_dashboard_views')).rows[0].n,0);assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);
+});
+
+pg('App help recovers from private-tool metadata without retrieving private account facts',async t=>{
+ const f=await fixture(t,{http:false}),user=await actor(f.db);let calls=0;
+ const result=await createAgents({db:f.db,model:provider(async()=>{
+  if(++calls===1)return answer('general_banking','I can explain the review workflow.',['get_accounts']);
+  return answer('general_banking','Use the app controls to request a supported check; a human makes the independent decision.');
+ })}).execute(user,'assistant',{message:'Only tell me how to request human review of a payment.'});
+ assert.equal(calls,2);assert.equal(result.answerContext,'general_banking');assert.equal(result.narrativeWithheld,undefined);assert.deepEqual(result.steps,[]);assert.equal((await f.db.query('SELECT count(*)::int AS n FROM agent_tool_calls')).rows[0].n,0);
+});
+
+pg('A mistaken scope decision for app help gets a bounded correction without performing an action',async t=>{
+ const f=await fixture(t,{http:false}),user=await actor(f.db);let calls=0;
+ const result=await createAgents({db:f.db,model:provider(async messages=>{
+  if(++calls===1)return answer('outside_scope','That request is outside the banking app scope.');
+  assert.match(messages.at(-1).content,/Recheck the actual task scope/);
+  return answer('general_banking','Use Save to My dashboard on the displayed chart, or ask me to save it with your chosen title.');
+ })}).execute(user,'assistant',{message:"Don't make changes, just show me how to save this chart."});
+ assert.equal(calls,2);assert.equal(result.answerContext,'general_banking');assert.doesNotMatch(result.reply,/outside.*scope/i);assert.deepEqual(result.steps,[]);assert.equal((await f.db.query('SELECT count(*)::int AS n FROM saved_dashboard_views')).rows[0].n,0);
+});
+
+pg('Scope correction keeps personal requests outside scope despite incidental banking words',async t=>{
+ const f=await fixture(t,{http:false}),user=await actor(f.db);let calls=0;
+ const result=await createAgents({db:f.db,model:provider(async()=>{calls++;return answer('outside_scope','That request is outside the scope of this banking app.');})}).execute(user,'assistant',{message:'What food should I eat while checking my bank balance?'});
+ assert.equal(calls,2);assert.equal(result.reply,'That request is outside the scope of this banking app. What banking task can I help you with?');assert.deepEqual(result.steps,[]);
+});
+
+pg('A conceptual follow-up can recover its scope using conversation context without banking keywords',async t=>{
+ const f=await fixture(t,{http:false}),user=await actor(f.db);let calls=0;
+ const agents=createAgents({db:f.db,model:provider(async()=>{
+  calls++;
+  if(calls===2)return answer('outside_scope','That request is outside scope.');
+  return answer('general_banking','Available funds are money the business can currently use after applicable restrictions.');
+ })});
+ const first=await agents.execute(user,'assistant',{message:'Explain available funds.'});
+ const next=await agents.execute(user,'assistant',{message:'Could you go over that again?',previousRunId:first.runId});
+ assert.equal(calls,3);assert.equal(next.answerContext,'general_banking');assert.doesNotMatch(next.reply,/outside.*scope/i);assert.deepEqual(next.steps,[]);
+});
+
 pg('An explicit future date retains a scheduled review form when the planner selects an immediate transfer',async t=>{
  const f=await fixture(t,{http:false}),user=await actor(f.db),source=(await f.db.query('SELECT number FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0];let calls=0;
  const message='Prepare a one-off transfer of SGD 5 from '+source.number+' to 1020002001 tomorrow at 9am.';

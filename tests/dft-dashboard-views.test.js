@@ -119,10 +119,24 @@ test('Saved-view intent and narrative checks reject unrequested or invented pers
 });
 
 pg('Saved views have a serialized per-user limit without preventing idempotent saves',async t=>{
- const f=await fixture(t,{http:false}),user=(await actors(f.db)).alex;
+ const f=await fixture(t,{http:false,poolMax:4}),user=(await actors(f.db)).alex;
  const results=await Promise.allSettled(Array.from({length:22},(_,i)=>views.save(f.db,user,{definition:{...definition,period:{kind:'rolling',days:i+1}}})));
- assert.equal(results.filter(r=>r.status==='fulfilled').length,20);assert.equal(results.filter(r=>r.status==='rejected' && r.reason.status===409).length,2);
+ const failures=results.filter(r=>r.status==='rejected').map(r=>({status:r.reason.status||null,code:r.reason.code||r.reason.name}));
+ assert.equal(results.filter(r=>r.status==='fulfilled').length,20,JSON.stringify(failures));assert.equal(results.filter(r=>r.status==='rejected' && r.reason.status===409).length,2);
  const saved=(await views.list(f.db,user))[0];assert.equal((await views.save(f.db,user,{definition:saved.definition})).alreadySaved,true);assert.equal((await views.list(f.db,user)).length,20);
+});
+
+pg('A paused dashboard save cannot block an independent application schema',async t=>{
+ const a=await fixture(t,{http:false,poolMax:2}),b=await fixture(t,{http:false,poolMax:2}),firstUser=(await actors(a.db)).alex,secondUser=(await actors(b.db)).alex;
+ assert.equal(firstUser.id,secondUser.id);
+ let entered,release,timer,second;const started=new Promise(resolve=>entered=resolve),hold=new Promise(resolve=>release=resolve);
+ const first=views.save(a.db,firstUser,{definition},{validateSession:async()=>{entered();await hold;}});
+ try{
+  await Promise.race([started,first]);second=views.save(b.db,secondUser,{definition});
+  const saved=await Promise.race([second,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('An independent schema waited for another schema dashboard lock.')),5000);})]);
+  assert.equal(saved.alreadySaved,false);
+ }finally{clearTimeout(timer);release();await first;if(second)await second;}
+ assert.equal((await views.list(a.db,firstUser)).length,1);assert.equal((await views.list(b.db,secondUser)).length,1);
 });
 
 pg('A single-connection app can save dashboards and finish assistant tasks without nested pool timeouts',async t=>{

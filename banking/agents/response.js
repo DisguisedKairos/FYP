@@ -39,8 +39,7 @@ function parse(content,toolNames){
  let value;try{value=JSON.parse(content);}catch{throw invalid();}
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='mode,reply,requiredTools,requiresResearch'||!MODES.includes(value.mode)||typeof value.requiresResearch!=='boolean'||typeof value.reply!=='string'||!value.reply.trim()||value.reply.length>12000||!Array.isArray(value.requiredTools)||value.requiredTools.length>8||new Set(value.requiredTools).size!==value.requiredTools.length||value.requiredTools.some(name=>!toolNames.includes(name)))throw invalid();
  if(value.mode==='banking_evidence'&&!value.requiredTools.length)throw invalid();
- if(['clarification','outside_scope'].includes(value.mode)&&value.requiredTools.length){const error=invalid();error.code='ASSISTANT_INTENT_CONFLICT';throw error;}
- if(value.mode==='general_banking'&&value.requiredTools.some(name=>!PUBLIC_TOOLS.includes(name)))throw invalid();
+ if(['clarification','outside_scope'].includes(value.mode)&&value.requiredTools.length||value.mode==='general_banking'&&value.requiredTools.some(name=>!PUBLIC_TOOLS.includes(name))){const error=invalid();error.code='ASSISTANT_INTENT_CONFLICT';throw error;}
  return {content:value.reply,intent:{mode:value.mode,requiresResearch:value.requiresResearch,requiredTools:value.requiredTools}};
 }
 function issue(intent,results){
@@ -70,16 +69,26 @@ function toolEvidence(step,value){
  throw new HttpError(413,'The evidence exceeds the assistant context limit. Ask for a narrower report.');
 }
 const normalized=value=>value.replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').replace(/\s+/g,' ').trim().toLowerCase();
-function actionRequested(message,{action,requestQuote,legacy=false}={}){
+function actionRequested(message,{action,requestQuote,legacy=false,draftFieldReply=false}={}){
  const text=normalized(message);
+ const labelPattern=/\b(?:as|under|named|called|title(?:d)?|reference|ref|description)\s+(?:"[^"\r\n]*"|'[^'\r\n]*')|\b(?:my|the|this|that)\s+(?:"[^"\r\n]*"|'[^'\r\n]*')\s+(?:chart|dashboard|view|graph)\b/gi;
+ const labels=[...text.matchAll(labelPattern)];
+ if(action==='save')for(const match of text.matchAll(/\b(?:save|keep|bookmark|pin|store)\s+("[^"\r\n]*"|'[^'\r\n]*')/gi))labels.push({index:match.index+match[0].indexOf(match[1]),0:match[1]});
+ const instructions=labels.sort((a,b)=>b.index-a.index).reduce((value,label)=>value.slice(0,label.index)+' '.repeat(label[0].length)+value.slice(label.index+label[0].length),text).trim();
  // These are vetoes for explanatory or explicitly deferred requests, not a
  // vocabulary that an affirmative request has to match.
- const explanation=/^(?:(?:please|can you|could you|would you)\s+)*(?:explain\b|tell me how\b|show me how\b|walk me through\b|how\s+(?:do|can|should|would|to)\b|what happens\b|why\b)/i.test(text);
+ const explanation=/^(?:(?:please|can you|could you|would you)\s+)*(?:explain\b|tell me how\b|show me how\b|walk me through\b|how\s+(?:do|can|should|would|to)\b|what happens\b|why\b)/i.test(instructions)||/\b(?:just|only)\s+(?:explain\b|describe\b|show me how\b|tell me how\b|walk me through\b|ask(?:ing)?\s+(?:how|about)\b)/i.test(instructions);
  const verbs=action==='save'?'save|saving|bookmark|keep|keeping|add|pin|store|hang on':action==='review'?'flag|review|investigate|request|check|open':'prepare|create|draft|make|set up|put together';
- const denied=new RegExp('\\b(?:do not|don\'t|dont|never|without)\\s+(?:\\w+\\s+){0,2}(?:'+verbs+')\\b','i').test(text)||/\bnot (?:now|yet|today)\b/.test(text);
+ const denied=new RegExp('\\b(?:do not|don\'t|dont|never|without)\\s+(?:\\w+\\s+){0,2}(?:'+verbs+')\\b','i').test(instructions)||/\bnot (?:now|yet|today)\b/.test(instructions);
  if(explanation||denied)return false;
  if(requestQuote!==undefined){
   if(typeof requestQuote!=='string'||normalized(requestQuote).length<3||requestQuote.length>1000||!text.includes(normalized(requestQuote)))throw new HttpError(400,'The action request must quote wording from your message.');
+  const quote=normalized(requestQuote);let at=text.indexOf(quote),outsideLabel=false;
+  while(at>=0){
+   if(!labels.some(label=>at>=label.index&&at+quote.length<=label.index+label[0].length)){outsideLabel=true;break;}
+   at=text.indexOf(quote,at+1);
+  }
+  if(!outsideLabel&&!(action==='draft'&&draftFieldReply===true))throw new HttpError(400,'Quote a requested action outside chart titles, references and descriptions.');
   return true;
  }
  return Boolean(legacy);

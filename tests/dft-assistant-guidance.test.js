@@ -19,6 +19,17 @@ test('Action wording is interpreted by the model and grounded in the user messag
  assert.throws(()=>savedOptions("Save this chart but don't refresh it weekly.",{refreshCadence:'weekly'},{}),e=>e.status===400);
 });
 
+test('Explanation-only clauses and quoted data cannot authorize an assistant action',()=>{
+ const {actionRequested}=require('../banking/agents/response');
+ for(const [action,clause] of [['save','save this chart'],['draft','prepare a transfer'],['review','flag the payment']]){
+  for(const prefix of ["Don't make changes, just show me how to ",'Before doing anything, only tell me how to '])assert.equal(actionRequested(prefix+clause+'.',{action,requestQuote:clause}),false,action+' '+prefix);
+ }
+ for(const [action,message] of [['save','Save this chart as "Do not save this chart".'],['save','Save this chart under "Only explain revenue".'],['save','Save "Only explain revenue".'],['save','Keep my "Only explain revenue" chart for later.'],['draft','Prepare a transfer of SGD 5 description "Do not prepare another transfer".']])assert.equal(actionRequested(message,{action,requestQuote:message}),true,message);
+ for(const message of ['Show transactions with description "save this chart".','Show my "save this chart" chart.'])assert.throws(()=>actionRequested(message,{action:'save',requestQuote:'save this chart'}),e=>e.status===400,message);
+ const combined='Show transactions with description "save this chart", then save this chart.';
+ assert.equal(actionRequested(combined,{action:'save',requestQuote:'save this chart'}),true);
+});
+
 test('Recurrence wording cannot turn once a week into a one-off payment',()=>{
  const {extractDraft}=require('../banking/agents/drafts');
  for(const [words,expected] of [['once a week','weekly'],['once per week','weekly'],['once every month','monthly'],['each month','monthly'],['once','once']])assert.equal(extractDraft('Arrange SGD 10 '+words,{kind:'schedule'}).frequency,expected,words);

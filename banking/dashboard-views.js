@@ -45,7 +45,9 @@ async function save(db,user,body,{now=Date.now,validateSession=async()=>{}}={}){
  const title=titleFor(body.title===undefined?(definition.scope==='all'?'Transactions with all companies':'Activity with '+data.company).slice(0,80):body.title);
  const display=presentation(body.presentation),refresh=cadence(body.refreshCadence),configHash=createHash('sha256').update(JSON.stringify(definition)).digest('hex');
  return db.transaction(async client=>{
-  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('greenlink:dashboards:'||$1::text,0))",[String(user.id)]);
+  // Keep the public-schema key compatible with existing deployments while
+  // independent application schemas use independent per-user locks.
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('greenlink:dashboards:'||CASE WHEN current_schema()='public' THEN '' ELSE current_schema()||':' END||$1::text,0))",[String(user.id)]);
   await validateSession(client);await assertCurrentUser(client,user,{lock:true});
   const existing=(await client.query("SELECT * FROM saved_dashboard_views WHERE user_id=$1 AND (config_hash=$2 OR (config_json->>'scope'=$3 AND lower(config_json->>'company')=lower($4) AND config_json->'period'=$5::jsonb)) ORDER BY created_at,id LIMIT 1",[user.id,configHash,definition.scope,definition.company,definition.period])).rows[0];
   if(existing)return {view:view(existing),alreadySaved:true};

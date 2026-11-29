@@ -361,6 +361,21 @@ pg('Quoted field replies keep the unfinished draft while an independent payment 
  assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);
 });
 
+pg('A quoted billing-reference reply fills its pending bill but cannot start an unrelated draft',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db),before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;
+ const agents=createAgents({db:f.db,now,model:provider(async messages=>{
+  const message=messages.find(m=>m.role==='user').content,steps=messages.filter(m=>m.role==='tool');
+  if(!steps.length)return call('get_payment_sources');
+  if(steps.length===1)return call('prepare_payment_draft',{kind:'bill',requestQuote:message});
+  return reply('prepare_payment_draft',JSON.parse(steps.at(-1).content).data.complete?'Your bill form is ready for review [E2].':'Please provide the billing reference [E2].');
+ })});
+ const first=await agents.execute(user,'assistant',{message:'Prepare a PUB bill of SGD 5 from Liquidity reserve.'});assert.equal(first.actions.length,0);
+ const message='reference "Do not prepare another transfer"',next=await agents.execute(user,'assistant',{message,previousRunId:first.runId});
+ const action=next.actions.find(a=>a.type==='draft_payment');assert.ok(action);assert.equal(action.draft.reference,'Do not prepare another transfer');assert.equal(action.draft.billerId,'pub');assert.equal(action.draft.amount,'5.00');assert.equal(action.draft.fromAccountId,(await f.db.query("SELECT id::text FROM accounts WHERE number='1020001002'")).rows[0].id);
+ await assert.rejects(agents.execute(user,'assistant',{message}),e=>e.status===400);
+ assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);
+});
+
 pg('Completed funding checks support amount and deadline what-ifs without creating drafts or changing balances',async t=>{
  const f=await fixture(t,{http:false,now}),user=await actor(f.db),source=(await f.db.query('SELECT id::text,number FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0];
  const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;let selection={name:'check_payment_funds',args:{}};
