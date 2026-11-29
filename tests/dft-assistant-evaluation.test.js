@@ -207,6 +207,12 @@ test('Missing monitoring context cannot override retrieved earlier payment histo
  assert.equal(narrativeIssue('Earlier completed payments to this recipient were found, but the original monitoring input is unavailable. That gap does not prove fraud [E1].',null,options),null);
 });
 
+test('A negated action and its conjoined guarantee remain honest limitations',()=>{
+ const options={results:[{tool:'get_application_help',value:{}}],evidence,requireCitations:true};
+ for(const text of ['This process does not itself flag the transaction or guarantee action [E1].','I cannot approve the payment or guarantee funding [E1].'])assert.equal(narrativeIssue(text,null,options),null,text);
+ for(const text of ['This process does not flag the transaction, but guarantees action [E1].','I cannot approve the payment or guarantee funding; this payment is guaranteed [E1].','This process flags the transaction or guarantees funding [E1].'])assert.ok(narrativeIssue(text,null,options),text);
+});
+
 test('Funding uncertainty accepts explicit negation while actual guarantees remain blocked',()=>{
  const options={evidence,requireCitations:true};
  for(const reply of ['This is not authorization or a guarantee [E1].','This is neither payment authorization nor a guarantee [E1].','There is no guarantee of funding [E1].','There are no guarantees of payment safety [E1].','A projection comes without any guarantee [E1].','The framework is not a supply guarantee [E1].','The agreement is a resilience signal rather than a supply guarantee [E1].','Treat the projection as a planning estimate instead of a payment guarantee [E1].'])assert.equal(narrativeIssue(reply,null,options),null,reply);

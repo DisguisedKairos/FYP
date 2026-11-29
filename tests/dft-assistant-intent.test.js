@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const response=require('../banking/agents/response'),{createOpenAIModel}=require('../banking/agents/openai');
 const {createAgents}=require('../banking/agents'),{fixture}=require('./dft-helpers');
-const tools=['get_accounts','get_schedules','get_banking_context','get_finance_report','search_transactions','get_company_activity','project_liquidity','check_payment_funds','analyze_news_insights','simulate_rule','investigate_transaction','get_related_payments','research_public_company'];
+const tools=['get_accounts','get_schedules','get_banking_context','get_application_help','get_finance_report','search_transactions','get_company_activity','project_liquidity','check_payment_funds','analyze_news_insights','simulate_rule','investigate_transaction','get_related_payments','research_public_company'];
 const answer=(mode,reply,requiredTools=[],requiresResearch=false)=>response.parse(JSON.stringify({mode,reply,requiredTools,requiresResearch}),tools);
 const call=(name,args={})=>({role:'assistant',content:'',tool_calls:[{function:{name,arguments:args}}]});
 const provider=chat=>({mode:'openai',model:'gpt-6-luna',inspect:async()=>({available:true}),chat});
@@ -156,6 +156,49 @@ test('Reply schemas reflect retrieved private and public evidence without offeri
  assert.ok(response.format(tools).schema.properties.mode.enum.includes('clarification'));
 });
 
+test('Application instructions support general help without standing in for current public research or private facts',()=>{
+ const intent=answer('general_banking','Use Save to My dashboard on the chart [E1].',['get_application_help']).intent;
+ const results=[{tool:'get_application_help',value:{text:'Verified application controls.'}}];
+ assert.equal(response.issue(intent,results),null);
+ assert.match(response.issue({...intent,requiresResearch:true},results),/current public sources/);
+ assert.match(response.issue({...intent,requiredTools:['get_accounts']},results),/get_accounts/);
+ assert.deepEqual(response.format(tools,{evidenceTools:['get_application_help']}).schema.properties.mode.enum,['banking_evidence','general_banking']);
+ assert.deepEqual(response.format(tools,{evidenceTools:['get_application_help','get_accounts']}).schema.properties.mode.enum,['banking_evidence']);
+});
+
+pg('An app-help answer with contradictory evidence metadata gets one correction without executing an action',async t=>{
+ const f=await fixture(t,{http:false}),user=await actor(f.db);let calls=0;
+ const agents=createAgents({db:f.db,model:provider(async()=>{
+  if(++calls===1)return answer('banking_evidence','Use Save to My dashboard to keep the chart.');
+  return answer('general_banking','Use Save to My dashboard to keep the chart, then reopen it from My dashboard. Nothing has been saved.');
+ })});
+ const result=await agents.execute(user,'assistant',{message:"Don't make changes, just show me how to save this chart."});
+ assert.equal(calls,2);assert.equal(result.narrativeWithheld,undefined);assert.match(result.reply,/Save to My dashboard/);assert.deepEqual(result.steps,[]);assert.deepEqual(result.actions,[]);
+ assert.equal((await f.db.query('SELECT count(*)::int AS n FROM saved_dashboard_views')).rows[0].n,0);
+});
+
+pg('Application help remains role-specific, read-only and available during wording repair and follow-ups',async t=>{
+ const f=await fixture(t,{http:false}),before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;
+ for(const email of ['alex@greenlink.demo','jamie@greenlink.demo']){
+  const user=(await f.db.query('SELECT * FROM users WHERE email=$1',[email])).rows[0];let repaired=0;
+  const model={...provider(async(messages,available)=>{
+   const evidence=messages.find(m=>m.role==='tool');
+   if(!evidence)return call('get_application_help');
+   const data=JSON.parse(evidence.content).data;
+   assert.match(data.text,/Save to My dashboard/);
+   if(user.role==='admin')assert.match(data.text,/Run AI scan/);else assert.match(data.text,/Customers do not have a Fraud monitoring page/);
+   if(!available.length){repaired++;return {content:'Use Save to My dashboard on the chart, then reopen it from My dashboard. Nothing has been saved by this explanation [E1].'};}
+   return answer('general_banking','Save the chart in 2 steps [E1].',['get_application_help']);
+  }),research:async()=>{throw Error('Application help must not require web research.');}};
+  const agents=createAgents({db:f.db,model}),first=await agents.execute(user,'assistant',{message:'How do I save a chart? Only explain.'});
+  const next=await agents.execute(user,'assistant',{message:'And how do I reopen it?',previousRunId:first.runId});
+  for(const result of [first,next]){assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.deepEqual(result.actions,[]);assert.deepEqual(result.steps.map(s=>s.tool),['get_application_help']);assert.match(result.reply,/Save to My dashboard/);}
+  assert.equal(repaired,2);
+ }
+ assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);
+ assert.equal((await f.db.query('SELECT count(*)::int AS n FROM saved_dashboard_views')).rows[0].n,0);
+});
+
 pg('A completed draft remains a banking answer instead of being rejected as a new clarification',async t=>{
  const f=await fixture(t,{http:false}),user=await actor(f.db);let calls=0;
  const model=createOpenAIModel({apiKey:'test-only-openai-key-not-a-real-secret',fetchImpl:async(url,options)=>{
@@ -173,6 +216,10 @@ pg('A completed draft remains a banking answer instead of being rejected as a ne
 
 test('Wording corrections accept only bounded model paragraphs and cannot redefine intent or tool permissions',()=>{
  const schema=response.narrativeFormat();assert.equal(schema.strict,true);assert.deepEqual(schema.schema.required,['reply']);
+ const citedPattern=new RegExp(response.narrativeFormat({requireCitations:true}).schema.properties.reply.pattern);
+ assert.equal(citedPattern.test('Use the verified app controls.'),false);
+ assert.equal(citedPattern.test('Use the verified app controls [E1].'),true);
+ assert.equal(citedPattern.test('Use the verified app controls [E2].\n\nNothing has been saved.'),true);
  const reply='Inspect the owned records [E1].';
  assert.deepEqual(response.parseNarrative(JSON.stringify({reply})),{content:reply});
  const pattern=new RegExp(schema.schema.properties.reply.pattern);
