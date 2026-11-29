@@ -16,6 +16,9 @@ test('Staff analyse a completed payment, inspect its AI flag and record an indep
   await page.navigate(f.baseUrl + '/login'); await page.waitFor('!!document.querySelector("#email")');
   await page.fill('#email', 'reviewer@greenlink.demo'); await page.fill('#password', 'Greenlink123!'); await page.click('#auth-form button[type=submit]'); await page.waitFor('!!document.querySelector(".app-shell")');
   await page.navigate(f.baseUrl + '/fraud-monitoring'); await page.waitFor('!!document.querySelector("#fraud-scan-transaction") && !!document.querySelector("#fraud-case-filter")');
+  // This case exercises the settled review workflow. Slow panel updates and
+  // interactions during delayed metadata reads are covered separately below.
+  await page.waitFor("import('/js/core.js').then(({state})=>['fraud','fraudCases','model','modelActivity'].every(key=>!!state.remote[key]?.data))");
   await page.fill('#fraud-scan-transaction', result.data.transaction.id); await page.click('[data-action=fraud-scan]');
   await page.waitFor('!!document.querySelector("#modal[open] [data-claim-fraud-case]")');
   assert.match(await page.evaluate('document.querySelector("#modal").textContent'), /AI model identified/);

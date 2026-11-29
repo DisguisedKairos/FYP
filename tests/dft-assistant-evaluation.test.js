@@ -126,6 +126,21 @@ test('Historical date captions accept only retrieved report endpoints in support
  for(const text of ['The report ends 26 November 2026 [E1].','The report ends 2025-11-25 [E1].','The balance is SGD 25 November 2026 [E1].','The report ends 25 November 2026 with SGD 999 [E1].','There are two accounts from 1–25 November 2026 [E1].'])assert.ok(narrativeIssue(text,null,options),text);
 });
 
+test('Quarter captions match an exact retrieved full quarter without exempting other numerical claims',()=>{
+ const options={evidence,requireCitations:true,results:[{tool:'get_company_activity',value:{period:{from:'2026-07-01',to:'2026-09-30'}}}]};
+ for(const label of ['Q3 2026','Q3','third quarter of 2026','3rd quarter 2026'])assert.equal(narrativeIssue('Your activity dashboard for '+label+' is ready [E1].',null,options),null,label);
+ for(const text of ['Your Q2 2026 dashboard is ready [E1].','Your Q3 2025 dashboard is ready [E1].','The balance is SGD Q3 2026 [E1].','The Q3 2026 report has three transactions [E1].'])assert.ok(narrativeIssue(text,null,options),text);
+ assert.ok(narrativeIssue('Your Q3 2026 dashboard is ready [E1].',null,{...options,results:[{tool:'get_company_activity',value:{period:{from:'2026-07-01',to:'2026-08-31'}}}]}));
+});
+
+test('Pure report-period validation can ask for dates without citations while retaining factual guardrails',()=>{
+ const result={tool:'get_finance_report',value:{complete:false,needsClarification:true,clarificationType:'period'}},options={evidence,requireCitations:true,results:[result]};
+ for(const text of ['What start and end dates should I use for your finance report?','No report has been generated. Please provide the start and end dates.','The report is not ready. Which dates should I use?'])assert.equal(narrativeIssue(text,null,options),null,text);
+ for(const text of ['Your report is ready.','I have generated your finance report.','Your balance is SGD 999.','There are three transactions.','Please provide the report dates [E9].'])assert.ok(narrativeIssue(text,null,options),text);
+ assert.ok(narrativeIssue('Please provide the report dates.',null,{...options,results:[result,{tool:'get_accounts',value:{accounts:[]}}]}));
+ assert.ok(narrativeIssue('Please provide the report dates.',null,{...options,results:[{...result,value:{...result.value,clarificationType:undefined}}]}));
+});
+
 test('Generated charts cannot be described as saved without retrieved saved-view evidence',()=>{
  const reply='Your saved dashboard shows the selected activity [E1].',options={evidence,requireCitations:true};
  assert.match(narrativeIssue(reply,null,{...options,results:[{tool:'get_company_activity',value:{status:'ready'}}]}),/not a saved dashboard/);
@@ -488,8 +503,8 @@ pg('Evidence retrieved on the last planning round receives a bounded tool-free a
 
 pg('Bounded final answers cannot bypass missing evidence or run additional tools',async t=>{
  const f=await fixture(t,{http:false}),user=await actor(f.db);let calls=0;
- const incomplete=model(async()=>{calls++;return tool('get_accounts');});
- await assert.rejects(createAgents({db:f.db,model:incomplete}).execute(user,'assistant',{message:'Show my recent transactions.'}),e=>e.status===422);assert.equal(calls,4);
+ const incomplete=model(async(_messages,tools)=>{calls++;if(calls===5)assert.deepEqual(tools,[]);return tool('get_accounts');});
+ await assert.rejects(createAgents({db:f.db,model:incomplete}).execute(user,'assistant',{message:'Show my recent transactions.'}),e=>e.status===422);assert.equal(calls,5);
  const responses=[{role:'assistant',content:'I need the permitted records.'},tool('get_company_activity'),{role:'assistant',content:'Review the company summary [E1].'},tool('search_transactions'),tool('prepare_payment_draft',{kind:'transfer'})];let index=0;
  await assert.rejects(createAgents({db:f.db,model:model(async()=>responses[index++])}).execute(user,'assistant',{message:'Show my recent transactions.'}),e=>e.status===422);
  assert.equal((await f.db.query("SELECT count(*)::int AS n FROM agent_tool_calls WHERE tool_name='prepare_payment_draft'")).rows[0].n,0);

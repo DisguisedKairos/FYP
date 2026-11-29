@@ -92,15 +92,18 @@ test('Assistant review actions carry the selected reserve and reordered recipien
   await page.click('.from-assistant:last-child [data-assistant-action]');await page.waitFor('location.pathname==='+JSON.stringify(route)+' && document.querySelector("#amount")?.value==="5.00"');
   assert.equal(await page.evaluate('document.querySelector("#fromAccountId").value'),reserve.id);
  }
- await review('Prepare a transfer of SGD 5 to Operating savings using Liquidity reserve.','/transfers');
+ await review('Prepare a transfer of SGD 5 to the Operating savings account using my account Liquidity reserve description "Friday at 15:30".','/transfers');
  assert.equal(await page.evaluate('document.querySelector("#toAccountNumber").value'),'1020001001');
+ assert.equal(await page.evaluate('document.querySelector("#description").value'),'Friday at 15:30');
  await review('Prepare a PUB bill of SGD 5 using Liquidity reserve reference MONTHLY-2026','/payments');
  assert.equal(await page.evaluate('document.querySelector("#reference").value'),'MONTHLY-2026');assert.equal(await page.evaluate('document.querySelector("#billerId").value'),'pub');
- for(const message of ['Prepare a transfer of SGD 5 or SGD 50 to Operating savings using Liquidity reserve.','Prepare a transfer of SGD 5 or 50 to Operating savings using Liquidity reserve.','Prepare a transfer of SGD 5 to Operating savings using Liquidity reserve daily.']){
+ for(const message of ['Prepare a transfer of SGD 5 or SGD 50 to Operating savings using Liquidity reserve.','Prepare a transfer of SGD 5 or 50 to Operating savings using Liquidity reserve.','Prepare a transfer of SGD 5 to Operating savings using Liquidity reserve daily.','Prepare a transfer of SGD 5 to Operating savings using Liquidity reserve next Friday.','Prepare a PUB bill of SGD 5 using Liquidity reserve reference INVOICE description "Additional note".']){
  await visit(page,f.baseUrl,'/assistant');const count=await page.evaluate('document.querySelectorAll(".from-assistant").length');
  await page.fill('#assistant-message',message);await page.click('#assistant-form button[type=submit]');
  await page.waitFor('document.querySelectorAll(".from-assistant").length>'+count+' && document.querySelector("#assistant-form").getAttribute("aria-busy")==="false"');
  assert.match(await page.evaluate('document.querySelector(".from-assistant:last-child").textContent'),/corrected details/);
+ assert.match(await page.evaluate('document.querySelector(".from-assistant:last-child").textContent'),/More details needed; retrieved information is shown below/);
+ assert.doesNotMatch(await page.evaluate('document.querySelector(".from-assistant:last-child").textContent'),/no banking records retrieved/);
  assert.equal(await page.evaluate('document.querySelector("#assistant-error").textContent'),'');assert.equal(await page.evaluate('document.querySelectorAll(".from-assistant:last-child [data-assistant-action]").length'),0);
  }
  assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);assert.deepEqual((await f.db.query('SELECT count(*) FROM scheduled_payments')).rows,schedules);assert.deepEqual(page.errors,[]);

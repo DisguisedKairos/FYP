@@ -5,7 +5,7 @@
 function additionalAmounts(message,match){
   const amounts=[];
   let rest=message.slice(match.index+match[0].length),next;
-  while((next=rest.match(/^\s+(?:or|and)\s+(?:(?:SGD\s*|S\$\s*|\$\s*|amount(?:\s+(?:is|of))?\s*))?([-+\d][^\s]*)/i))){
+  while((next=rest.match(/^\s+(?:or|and)\s+(?:(?:maybe|perhaps|possibly|alternatively|about|around|approximately)\s+){0,2}(?:(?:SGD\s*|S\$\s*|\$\s*|amount(?:\s+(?:is|of))?\s*))?([-+\d][^\s]*)/i))){
     amounts.push(next[1]);rest=rest.slice(next[0].length);
   }
   return amounts;

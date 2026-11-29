@@ -5,6 +5,7 @@ const ledger = require('../ledger');
 const { assertActor } = require('./reports');
 const {draftWarnings}=require('./funds');
 const {additionalAmounts,hasForeignAmount}=require('../payment-input');
+const MONTH_NAMES='jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
 const fields = ['kind','type','fromAccountId','toAccountNumber','billerId','reference','amount','description','scheduledAt','frequency'];
 const object = v => v && typeof v === 'object' && !Array.isArray(v);
 
@@ -21,6 +22,7 @@ async function prepareDraft(db,user,input,{now=Date.now}={}) {
   if(draft.kind==='schedule' && !draft.type)draft.type='transfer';
   const type=draft.kind==='schedule'?draft.type:draft.kind;
   if(!['transfer','bill'].includes(type))throw new HttpError(400,'Choose a valid scheduled payment type.');
+  if(type==='bill'&&draft.description)throw new HttpError(400,'Bill payment forms support the biller and billing reference, but not an additional description. Remove the description before preparing this form.');
   const missing=[];
   let cents;
   if(!draft.amount)missing.push('amount');else{cents=ledger.parseAmount(draft.amount);draft.amount=(cents/100).toFixed(2);}
@@ -52,18 +54,45 @@ async function prepareDraft(db,user,input,{now=Date.now}={}) {
 }
 
 function ambiguity(field,count,message){const error=new HttpError(400,message);error.inputIssue={field,count};return error;}
+function accountForms(value){
+  const forms=new Set([value.trim().replace(/[.!?,;]+$/,'').replace(/\s+/g,' ').toLowerCase()]);
+  for(const text of forms){
+    const prefix=text.replace(/^(?:(?:my|the|account(?:\s+number)?)\s+)+/,'');
+    const suffix=text.replace(/(?:\s*[,;]\s*|\s+)(?:account|instead|please|rather)$/,'').trim().replace(/[.!?,;]+$/,'');
+    if(prefix)forms.add(prefix);if(suffix)forms.add(suffix);
+  }
+  return forms;
+}
+function matchingAccounts(value,accounts){const forms=accountForms(value);return accounts.filter(a=>forms.has(a.name.trim().replace(/\s+/g,' ').toLowerCase())||forms.has(a.number));}
 function extractDraft(message,previous={},accounts=[],billers=[],{now=Date.now}={}){
   const text=message.trim();
-  const reference=text.match(/\b(?:with\s+)?(?:ref(?:erence)?)\s+("[^"\r\n]*"[.!?,;]?|'[^'\r\n]*'[.!?,;]?|.+?)(?=\s+(?:from|use|using|starting|tomorrow|at|on|once|weekly|monthly|(?:daily|everyday|nightly|hourly|fortnightly|biweekly|bimonthly|quarterly|yearly|annually|weekdays|weekends)(?!-)|(?:each|every|twice|thrice)(?=\s+(?:\d|one\b|two\b|three\b|other\b|a\b|per\b|day\b|week\b|month\b|weekday\b))|(?:\d+|one|two|three|four|five|six)\s+times?)\b|$)/i);
+  const reference=text.match(/\b(?:with\s+)?(?:ref(?:erence)?)\s+("[^"\r\n]*"[.!?,;]?|'[^'\r\n]*'[.!?,;]?|.+?)(?=\s+(?:from|use|using|starting|tomorrow|at|on|once|weekly|monthly|description(?=\s+["'])|(?:daily|everyday|nightly|hourly|fortnightly|biweekly|bimonthly|quarterly|yearly|annually|weekdays|weekends|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tonight|yesterday)(?!-)|(?:next|this|coming|following)(?=\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|day|week|month|year)\b)|(?:and(?:\s+(?:then|also))?|then|also|plus)(?=\s+(?:(?:transfer|send|move|pay)\s+)?(?:SGD\s*|S\$\s*|\$\s*)?[-+\d])|(?:each|every|twice|thrice)(?=\s+(?:\d|one\b|two\b|three\b|other\b|a\b|per\b|day\b|week\b|month\b|weekday\b))|(?:\d+|one|two|three|four|five|six)\s+times?)\b|$)/i);
   // References are labels, even when they contain words such as MONTHLY or
   // "from Operating savings". Read financial instructions outside that field.
-  const instructions=(reference?text.slice(0,reference.index)+' [label] '+text.slice(reference.index+reference[0].length):text)
-    .replace(/\bdescription\s+(?:"[^"\r\n]*"|'[^'\r\n]*')/gi,'[label]');
+  const referenceFree=reference?text.slice(0,reference.index)+' [label] '+text.slice(reference.index+reference[0].length):text;
+  const descriptions=[...referenceFree.matchAll(/\bdescription\s+(?:"([^"\r\n]*)"|'([^'\r\n]*)')/gi)];
+  const notes=[...new Set(descriptions.map(match=>(match[1]??match[2]).trim()))];
+  if(notes.length>1)throw new HttpError(400,'Provide a single description for this payment.');
+  if(notes.some(note=>note.length>100))throw new HttpError(400,'Use a payment description of at most 100 characters.');
+  const instructions=referenceFree.replace(/\bdescription\s+(?:"[^"\r\n]*"|'[^'\r\n]*')/gi,'[label]');
+  if(/\b(?:and(?:\s+(?:then|also))?|then|also|plus)\s+(?:(?:transfer|send|move|pay)\s+)?(?:SGD\s*|S\$\s*|\$\s*)?[-+\d][\d,.]*\s+to\b/i.test(instructions))throw new HttpError(400,'Prepare one payment at a time; repeat a single payment with its amount and recipient.');
+  const targetClauses=[...instructions.matchAll(/\bto\s+(.+?)(?=\s+(?:then|also|from|use|using|for|with|reference|ref|at|on|starting|tomorrow|once|weekly|monthly|\[label)\b|$)/gi)];
+  const destinations=new Set(targetClauses.flatMap(match=>[...matchingAccounts(match[1],accounts).map(a=>a.number),...[...match[1].matchAll(/\b\d{10}\b/g)].map(number=>number[0])]));
+  if(destinations.size>1)throw new HttpError(400,'Prepare one payment with a single recipient at a time.');
   // A named account such as "Daily expenses" is a label, not recurrence.
-  const timingText=accounts.reduce((value,account)=>{
+  const accountTiming=accounts.reduce((value,account)=>{
     const name=account.name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-    return value.replace(new RegExp('(\\b(?:from|use|using|to)\\s+(?:(?:my|the|account)\\s+)?)'+name+'(?=$|[.!?,;]|\\s+(?:to|from|use|using|for|at|on|starting|tomorrow|once|weekly|monthly)\\b)','gi'),'$1[label]');
+    return value.replace(new RegExp('(\\b(?:from|use|using|to)\\s+(?:(?:my|the|account(?:\\s+number)?)\\s+)*)'+name+'(?=$|[.!?,;]|\\s+(?:account|instead|please|to|from|use|using|for|at|on|starting|tomorrow|once|weekly|monthly)\\b)','gi'),'$1[label]');
   },instructions);
+  const timingText=billers.reduce((value,biller)=>{
+    const name=biller.name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    return value.replace(new RegExp('(^|[^\\p{L}\\p{N}_])'+name+'(?=$|[^\\p{L}\\p{N}_])','giu'),'$1[label]');
+  },accountTiming);
+  const unresolvedTiming=timingText.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z\b/g,'[date]');
+  const unsupportedDate=/\b\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}\b|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tonight|yesterday)\b|\b(?:next|this|coming|following)\s+(?:day|week|month|year|morning|afternoon|evening|night)\b|\b(?:in|after)\s+(?:\d+|a|an|one|two|three)\s+(?:minutes?|hours?|days?|weeks?|months?|years?)\b|\b(?:on\s+|\d{1,2}(?:st|nd|rd|th)?\s+)(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i.test(unresolvedTiming);
+  const unsupportedClock=!/\btomorrow\b/i.test(unresolvedTiming)&&/\b\d{1,2}:\d{2}\b|\b\d{1,2}\s*(?:am|pm)\b|\b(?:at|around|by)\s+(?:\d{1,2}|noon|midnight)\b/i.test(unresolvedTiming);
+  const otherCalendarDate=new RegExp('\\b(?:in|during|of)\\s+(?:'+MONTH_NAMES+')\\b|\\b(?:'+MONTH_NAMES+')\\s+\\d{1,2}(?:st|nd|rd|th)?\\b|\\b(?:next|this|coming|following)\\s+(?:business|working|calendar)\\s+day\\b|\\b(?:by|at|on)\\s+(?:the\\s+)?end\\s+of\\s+(?:(?:this|next|the)\\s+)?(?:week|month|year)\\b','i').test(unresolvedTiming);
+  if(unsupportedDate||unsupportedClock||otherCalendarDate)throw new HttpError(400,'Specify the payment date and time using tomorrow at HH:MM in Singapore, or a future ISO UTC date and time. Timing cannot be omitted from this request.');
   if(hasForeignAmount(instructions))throw new HttpError(400,'Payment drafts support SGD only. Specify one SGD amount.');
   const recurrencePhrases=[...timingText.matchAll(/\b(?:each|every)\s+(?:(?:\d+|one|two|three|four|five|six|other)\s+)?(?:(?:business|working|calendar)\s+)?(?:days?|weeks?|months?|quarters?|years?|hours?|minutes?)\b/gi)];
   if(recurrencePhrases.some(match=>!/^(?:each|every)\s+(?:week|month)$/i.test(match[0])) || /\b(?:daily|everyday|nightly|hourly|fortnightly|bi[ -]?weekly|bi[ -]?monthly|quarterly|yearly|annually|semi[ -]?annually|weekdays?|weekends?)\b|\b(?:twice|thrice|(?:\d+|one|two|three|four|five|six)\s+times?)\s+(?:a|per|each|every)\s+(?:day|week|month|quarter|year)\b/i.test(timingText))throw new HttpError(400,'Choose a supported recurrence: once, weekly or monthly.');
@@ -77,6 +106,7 @@ function extractDraft(message,previous={},accounts=[],billers=[],{now=Date.now}=
   const schedule=/\b(?:schedule|scheduled)\b/i.test(timingText)||['weekly','monthly'].includes(frequency);
   const payment=/\b(?:pay|payment|bill)\b/i.test(instructions) && !/\btransfer\b/i.test(instructions);
   let draft={...previous};
+  if(notes.length)draft.description=notes[0];
   if(!draft.kind)draft.kind=schedule?'schedule':payment?'bill':'transfer';
   if(schedule && draft.kind!=='schedule'){draft.type=draft.kind;draft.kind='schedule';}
   // Read the whole monetary token before validating it. Matching a valid prefix
@@ -96,10 +126,9 @@ function extractDraft(message,previous={},accounts=[],billers=[],{now=Date.now}=
     if(amountCount>1)throw ambiguity('amount',amountCount,'Specify one unambiguous SGD payment amount.');
     draft.amount=amounts[0];
   }
-  const accountText=value=>value.trim().replace(/^(?:my|account)\s+/i,'').replace(/[.!?,;]$/,'').toLowerCase();
   const sourceText=instructions.match(/\b(?:from|use|using)\s+(.+?)(?=\s+(?:to|for|at|on|starting|tomorrow|once|weekly|monthly|\[label|(?:with\s+)?ref(?:erence)?)\b|$)/i)?.[1];
   if(sourceText){
-    const matches=accounts.filter(a=>a.name.toLowerCase()===accountText(sourceText) || a.number===accountText(sourceText));
+    const matches=matchingAccounts(sourceText,accounts);
     if(matches.length!==1)throw new HttpError(400,'Choose an unambiguous owned source account by name or account number.');
     draft.fromAccountId=String(matches[0].id);
   }
@@ -107,11 +136,11 @@ function extractDraft(message,previous={},accounts=[],billers=[],{now=Date.now}=
   if(new Set(numberedTargets).size>1)throw new HttpError(400,'Choose an unambiguous destination account number.');
   const targetText=numberedTargets[0] || instructions.match(/\bto\s+(.+?)(?=\s+(?:from|use|using|for|with|reference|ref|at|on|starting|tomorrow|once|weekly|monthly|\[label)\b|$)/i)?.[1] || (/^\d{10}$/.test(text)?text:null);
   if(targetText){
-    const target=accountText(targetText),owned=accounts.filter(a=>a.name.toLowerCase()===target || a.number===target);
+    const forms=accountForms(targetText),owned=matchingAccounts(targetText,accounts);
     delete draft.toAccountNumber;
     if(owned.length>1)throw new HttpError(400,'Choose an unambiguous destination account number.');
     if(owned.length===1)draft.toAccountNumber=owned[0].number;
-    else if(/^\d{10}$/.test(target))draft.toAccountNumber=target;
+    else {const numbers=[...forms].filter(value=>/^\d{10}$/.test(value));if(numbers.length===1)draft.toAccountNumber=numbers[0];}
   }
   const lower=instructions.toLowerCase();
   const namedBillers=billers.filter(b=>{

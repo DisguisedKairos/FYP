@@ -29,6 +29,18 @@ pg('Public-company business advice finishes after valid planning calls without r
  assert.equal(calls,5);assert.equal(result.newsInsights.status,'completed');assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.deepEqual(await financial(f.db),before);
 });
 
+pg('The final public-research planning step prioritizes the requested advisory over extra banking reads',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db),model=provider(),before=await financial(f.db);let calls=0;
+ const plan=[['research_public_company',{companyName:'DBS Group'}],['get_business_profile',{}],['get_company_activity',{}],['analyze_news_insights',{}]];
+ model.chat=async(messages,tools)=>{
+  if(calls===3)assert.match(messages.at(-1).content,/last planning step[\s\S]*analyze_news_insights/);
+  const step=plan[calls++];if(step)return {tool_calls:[{function:{name:step[0],arguments:step[1]}}]};
+  assert.deepEqual(tools,[]);return {content:'Review the sourced developments and conditional implications for your business [E1] [E4].',intent:{mode:'banking_evidence',requiresResearch:true,requiredTools:['research_public_company','analyze_news_insights']}};
+ };
+ const result=await createAgents({db:f.db,model,now}).execute(user,'assistant',{message:'Research DBS Group and explain what business risks or developments are relevant to our company.'});
+ assert.equal(calls,5);assert.equal(result.newsInsights.status,'completed');assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.deepEqual(await financial(f.db),before);
+});
+
 pg('An invalid structured advisory retains its cited briefing without inventing flags or reporting a failed whole request',async t=>{
  const f=await fixture(t,{http:false,now}),user=await actor(f.db),model=provider(),original=model.chat,before=await financial(f.db);
  model.assessNews=async()=>{throw Object.assign(new Error('Controlled schema rejection'),{code:'NEWS_ADVISORY_INVALID',validationAttempts:2});};

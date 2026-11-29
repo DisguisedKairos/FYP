@@ -299,6 +299,28 @@ pg('Partial payment instructions cannot produce a draft or a reassuring funding 
  assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);assert.deepEqual((await f.db.query('SELECT count(*) FROM scheduled_payments')).rows,schedules);
 });
 
+pg('Date and compound-payment ambiguities clarify while ordinary account follow-ups prepare the intended review form',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db),before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;
+ let clarificationTurns=0;
+ const agents=createAgents({db:f.db,now,model:provider(async messages=>{
+  const message=messages.find(m=>m.role==='user').content,steps=messages.filter(m=>m.role==='tool');
+  if(message.startsWith('To ')&&!steps.length&&!messages.some(m=>m.content?.startsWith('Validate the pending draft fields'))){clarificationTurns++;return {content:'I cannot change the draft source from that description alone. Please use the payment form.',intent:{mode:'clarification',requiresResearch:false,requiredTools:[]}};}
+  if(!steps.length)return call('get_payment_sources');
+  if(steps.length===1)return call('prepare_payment_draft',{kind:'transfer',...(/^Prepare|^Transfer/.test(message)?{requestQuote:message}:{})});
+  const result=JSON.parse(steps.at(-1).content).data;
+  return reply('prepare_payment_draft',result.complete?'The transfer form is ready for your review and separate authorization [E2].':'Please provide the missing or corrected payment details shown below [E2].');
+ })});
+ for(const message of ['Prepare a transfer of SGD 5 to 1020002001 next Friday.','Transfer SGD 5 to 1020002001 and 50 to Liquidity reserve.']){
+  const result=await agents.execute(user,'assistant',{message});assert.equal(result.clarification,true);assert.equal(result.narrativeWithheld,undefined);assert.equal(result.actions.length,0);assert.equal((await agents.detail(user,result.runId)).steps.at(-1).result.needsClarification,true);
+ }
+ const first=await agents.execute(user,'assistant',{message:'Prepare a transfer of SGD 5 from my account Liquidity reserve.'});assert.equal(first.actions.length,0);assert.equal((await agents.detail(user,first.runId)).steps.at(-1).result.complete,false);
+ const second=await agents.execute(user,'assistant',{message:'To the Operating savings account instead.',previousRunId:first.runId});assert.equal(second.clarification,undefined);assert.equal(second.narrativeWithheld,undefined);
+ assert.equal(clarificationTurns,1);assert.doesNotMatch(second.reply,/cannot change/);
+ const form=second.actions.find(a=>a.type==='draft_transfer')?.draft;assert.ok(form);assert.equal(form.toAccountNumber,'1020001001');assert.equal(form.amount,'5.00');assert.equal(form.fromAccountId,(await f.db.query("SELECT id::text FROM accounts WHERE number='1020001002'")).rows[0].id);
+ const described=await agents.execute(user,'assistant',{message:'Prepare a transfer of SGD 5 from Liquidity reserve to Operating savings description "Friday at 15:30".'});assert.equal(described.actions.find(a=>a.type==='draft_transfer')?.draft.description,'Friday at 15:30');
+ assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);assert.equal(Number((await f.db.query('SELECT count(*) FROM scheduled_payments')).rows[0].count),0);
+});
+
 pg('Completed funding checks support amount and deadline what-ifs without creating drafts or changing balances',async t=>{
  const f=await fixture(t,{http:false,now}),user=await actor(f.db),source=(await f.db.query('SELECT id::text,number FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0];
  const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;let selection={name:'check_payment_funds',args:{}};
@@ -349,6 +371,29 @@ pg('An invalid report or company-chart period can be completed by replying with 
  const chart=await agents.execute(user,'assistant',{message:'Show a chart for Harbour Supplies from date to date.'});assert.equal(chart.clarification,true);
  selection.args={};
  const fixed=await agents.execute(user,'assistant',{message:'October',previousRunId:chart.runId});assert.equal(fixed.companyDashboard.data.period.from,'2026-10-01');assert.equal(fixed.companyDashboard.data.company,'Harbour Supplies Pte. Ltd.');
+});
+
+pg('A direct date question retains the finance task through validated period clarification and a month reply',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db);let validated=0;
+ const agents=createAgents({db:f.db,now,model:provider(async messages=>{
+  const steps=messages.filter(m=>m.role==='tool'),retry=messages.some(m=>m.content?.startsWith('Validate the unresolved reporting dates'));
+  if(!steps.length&&!retry&&messages.at(-1).content.includes('from date to date'))return {content:'What start and end dates should I use for your finance report?',intent:{mode:'clarification',requiresResearch:false,requiredTools:[]}};
+  if(!steps.length){if(retry)validated++;return call('get_finance_report');}
+  const value=JSON.parse(steps.at(-1).content).data;
+  return reply('get_finance_report',value.needsClarification?'Please provide the start and end dates for your finance report.':'Your finance report for the selected period is ready [E1].');
+ })});
+ const first=await agents.execute(user,'assistant',{message:'Generate a finance report from date to date.'});
+ assert.equal(validated,1);assert.equal(first.clarification,true);assert.equal(first.narrativeWithheld,undefined,first.narrativeIssue);assert.match(first.reply,/provide the start and end dates/);
+ const detail=await agents.detail(user,first.runId);assert.equal(detail.steps[0].result.clarificationType,'period');
+ const second=await agents.execute(user,'assistant',{message:'October',previousRunId:first.runId});
+ assert.equal(second.narrativeWithheld,undefined,second.narrativeIssue);assert.deepEqual(second.financeReport.period,{from:'2026-10-01',to:'2026-10-31',timeZone:'Asia/Singapore'});
+});
+
+pg('Bounded final interpretation cannot substitute account balances for an unfulfilled finance-report request',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db);let calls=0;
+ const model=provider(async()=>++calls<=4?call('get_accounts'):reply('get_finance_report','Your finance report is ready [E1].'));
+ const result=await createAgents({db:f.db,model,now}).execute(user,'assistant',{message:'Generate my downloadable finance report for October.'});
+ assert.equal(calls,5);assert.equal(result.narrativeWithheld,true);assert.equal(result.financeReport,undefined);assert.deepEqual(result.actions,[]);
 });
 
 pg('Balance placeholder text is repaired using the retrieved evidence rather than shown to the customer',async t=>{

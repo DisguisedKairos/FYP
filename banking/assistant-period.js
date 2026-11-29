@@ -150,7 +150,7 @@ function isDateReply(message){
 }
 function clarification(error){
   if(!(error instanceof HttpError)||error.status!==400)throw error;
-  return {complete:false,needsClarification:true,items:[{title:'Please clarify the report period',detail:error.message}],actions:[]};
+  return {complete:false,needsClarification:true,clarificationType:'period',items:[{title:'Please clarify the report period',detail:error.message}],actions:[]};
 }
 function withoutReportDates(text,periods){
   const valid=periods.filter(p=>/^\d{4}-\d{2}-\d{2}$/.test(p?.from)&&/^\d{4}-\d{2}-\d{2}$/.test(p?.to));
@@ -158,10 +158,18 @@ function withoutReportDates(text,periods){
   const expanded=expandNamedRanges(text),years=[...new Set(valid.flatMap(p=>[p.from.slice(0,4),p.to.slice(0,4)]))];
   let result=expanded;
   // Reuse the request parser's named, ISO and Singapore date interpretation.
-  // Only returned period endpoints are exempt from numerical-claim screening.
+  // Only returned period endpoints and exact full-quarter labels are exempt
+  // from numerical-claim screening. Currency values remain financial claims.
   for(const date of explicitDates(expanded,years.length===1?Number(years[0]):0).reverse()){
     if(valid.some(p=>date.value===p.from||date.value===p.to)&&!/(?:\bSGD|S?\$)\s*$/i.test(expanded.slice(0,date.index)))result=result.slice(0,date.index)+'[retrieved report date]'+result.slice(date.end);
   }
+  result=result.replace(QUARTERS,(label,digit,year,word,wordYear,offset,source)=>{
+    const quarter=Number(digit||({first:1,second:2,third:3,fourth:4}[word?.toLowerCase()]||parseInt(word,10)));
+    const selectedYear=Number(year||wordYear||(years.length===1?years[0]:0)),start=(quarter-1)*3+1;
+    if(!selectedYear||/(?:\bSGD|S?\$)\s*$/i.test(source.slice(0,offset)))return label;
+    const from=format(selectedYear,start,1),to=new Date(Date.UTC(selectedYear,start+2,0)).toISOString().slice(0,10);
+    return valid.some(p=>p.from===from&&p.to===to)?'[retrieved report quarter]':label;
+  });
   return result.replace(new RegExp('\\b('+MONTHS+')\\s+(\\d{4})\\b','gi'),(label,month,year)=>{
     const prefix=year+'-'+String(names.indexOf(month.slice(0,3).toLowerCase())+1).padStart(2,'0');
     return valid.some(p=>p.from.slice(0,7)<=prefix&&prefix<=p.to.slice(0,7))?'[retrieved report month]':label;

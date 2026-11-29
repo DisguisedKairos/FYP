@@ -52,7 +52,7 @@ test('Combined cash-flow questions recognize whether a business can pay without 
 
 test('Funding checks require one SGD amount, including abbreviated alternatives and foreign currencies',()=>{
  const own=[{id:'1',name:'Operating savings',number:'1020001001'}];
- for(const amount of ['SGD 5 or 50','5 or 50','SGD 5 or 5 or 50','SGD 5 or 5.001','SGD 5 or JPY 500','SGD 5 or INR 50','SGD 5 or CHF 50','SGD 5 or GBP 50','SGD 5 or \u00a3 50','SGD 5 or \u20ac 50','SGD 5 or US$ 50','SGD 5 in USD']){
+ for(const amount of ['SGD 5 or 50','5 or 50','SGD 5 or maybe 50','SGD 5 or perhaps around 50','SGD 5 or 5 or 50','SGD 5 or 5.001','SGD 5 or JPY 500','SGD 5 or INR 50','SGD 5 or CHF 50','SGD 5 or GBP 50','SGD 5 or \u00a3 50','SGD 5 or \u20ac 50','SGD 5 or US$ 50','SGD 5 in USD']){
   const input=planning.details('Can I pay '+amount+' to Harbour Supplies from Operating savings by tomorrow?',own,NOW);
   assert.ok(input.missing.length,amount);assert.equal(input.amountCents,undefined,amount);
  }

@@ -52,6 +52,11 @@ function narrativeIssue(reply, report, { results = [], evidence = [], requireCit
   if(/<\/?[a-z][^>]*>|\[E\d+\][.!?,;:。！？、，；：\u3010\u3011]*[\p{L}\p{N}]/iu.test(reply))return 'The answer contains markup or malformed text adjoining an evidence reference. Use plain banking prose with separated references.';
   if(/[{}\x60]|<\/?(?:analysis|think)>|<\|(?:analysis|final|assistant)\|>|\bJSON\s+(?:mode|schema|format|object)\b|\b(?:response|output)\s+(?:mode|schema|object)\b|\b(?:output|return)\s+only\s+(?:valid\s+)?JSON\b|\b(?:need|ensure|must)\s+(?:no|only)\s+(?:numeric|digits?|numbers?)\b|\b(?:must|need to)\s+(?:meet|follow|satisfy|match)\s+(?:the\s+)?(?:output\s+|response\s+)?format\b|\b(?:format requested object|(?:ensure|need) valid JSON|YIELD_[A-Z_]+)\b/i.test(reply))return 'The answer contains formatting remnants or model drafting instructions. Return only the customer-facing banking explanation.';
   const plain = reply.replace(/[*_`]/g, '').replace(/[\u2018\u2019]/g, "'");
+  const periodClarification=results.length>0&&results.every(r=>['get_accounts','get_finance_report','search_transactions','get_company_activity'].includes(r.tool)&&r.value?.complete===false&&r.value.needsClarification===true&&r.value.clarificationType==='period');
+  if(periodClarification){
+    const claims=plain.replace(/\b(?:no\s+(?:(?:finance|financial|activity|transaction)\s+)?(?:report|chart|dashboard)\s+(?:(?:has|have|been|was|were|is|are)\s+)*(?:generated|created|prepared|ready)|(?:report|chart|dashboard)\s+(?:is|was)\s+not\s+(?:generated|created|prepared|ready))\b/gi,'[unresolved report]');
+    if(/\b(?:I|we)(?:'ve|\s+have)?\s+(?:(?:successfully|just|already|now)\s+)*(?:generated|created|prepared)\s+(?:(?:a|the|your|finance|financial|activity|transaction)\s+)*(?:report|chart|dashboard)\b|\b(?:report|chart|dashboard)\s+(?:(?:has|have|been|was|were|is|are|now)\s+)+(?:ready|generated|created|prepared)\b/i.test(claims))return 'The report period is unresolved. Ask for the missing dates instead of claiming the report or chart is ready.';
+  }
   if(/\b(?:the|a|an|your|this|that)\s+(?:SGD|USD|EUR|MYR|AUD|GBP|CNY|HKD|JPY|INR|CHF|S\$)\s*(?:[.!?](?=\s|$)|(?=\[E\d+\]|$))/i.test(plain))return 'The answer contains an incomplete currency phrase. Rewrite the whole sentence using the verified funding result; do not leave a currency label where an amount was removed.';
   const prepared=results.findLast(r=>r.tool==='prepare_payment_draft')?.value;
   if(prepared&&!prepared.complete){
@@ -71,7 +76,7 @@ function narrativeIssue(reply, report, { results = [], evidence = [], requireCit
   if (/\b(?:I|we)\s+(?:have\s+)?(?:sent|executed|approved|rejected|cancelled|canceled|settled|debited|credited|changed the rule)\b|\b(?:payment|transfer|transaction|bill)\s+(?:has been|was|is now|successfully)\s+(?:sent|executed|approved|settled|paid|completed)\b/i.test(executionClaims)) return 'An agent claimed an action outside its authority.';
   if (/\b(?:risk\s+|model\s+|combined\s+)?score\s*:?\s*\d+\s*(?:\/|out of)\s*(?!100\b)\d+/i.test(plain)) return 'Invalid risk-score scale.';
   const cited = [...plain.matchAll(/\[(E\d+)\]/g)].map(match => match[1]), valid = new Set(evidence.map(e => e.id));
-  if (requireCitations && (!cited.length || cited.some(id => !valid.has(id)))) return 'The interpretation must cite evidence retrieved in this run.';
+  if (requireCitations && ((!periodClarification&&!cited.length) || cited.some(id => !valid.has(id)))) return 'The interpretation must cite evidence retrieved in this run.';
   let qualitative = plain.replace(/\[E\d+\]/g, '').replace(/^\s*\d+[.)]\s+/gm, '');
   const openedViews=results.filter(r=>r.tool==='open_saved_dashboard'&&r.value.view&&r.value.period).map(r=>r.value.view);
   const savedViews=results.filter(r=>r.tool==='save_company_dashboard'&&r.value.saved).map(r=>r.value.view).filter(Boolean);

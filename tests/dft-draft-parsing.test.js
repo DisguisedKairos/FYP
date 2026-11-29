@@ -114,4 +114,45 @@ test('Unsupported recurrence cannot become an immediate or differently recurring
 test('Amount alternatives without a repeated currency cannot select the first value',()=>{
  for(const text of ['Transfer SGD 5 or 50 to 1088800201','Transfer 5 or 50 to 1088800201','Transfer SGD 5 and 50 to 1088800201','Transfer SGD 5 or 5 or 50 to 1088800201','Transfer SGD 5 or 5.001 to 1088800201'])assert.throws(()=>parse(text),e=>e.status===400,text);
  assert.equal(parse('Transfer SGD 5 or 5.00 to 1088800201').amount,'5');
+ for(const adverb of ['maybe','perhaps','possibly','alternatively','about','around','approximately','perhaps around'])assert.throws(()=>parse('Transfer SGD 5 or '+adverb+' 50 to 1088800201'),e=>e.status===400,adverb);
+});
+
+test('Unresolved payment timing cannot silently become an immediate transfer',()=>{
+ for(const timing of ['next Friday','on 2026-12-01','on 2026/12/01','today at 3pm','today 3pm','in 2 hours','after 2 days','this evening','in 2 months','on 1 December 2026','1st December 2026','on 01/12/2026','at 15:30','tomorrow or Friday'])assert.throws(()=>parse('Prepare a transfer of SGD 5 to 1088800201 '+timing),e=>e.status===400&&/date|time/i.test(e.message),timing);
+ const labeled=[...accounts,{id:'3',name:'Friday reserve',number:'1088800103'}];
+ assert.equal(extractDraft('Transfer SGD 5 from Friday reserve to 1088800201',{},labeled,[]).fromAccountId,'3');
+ assert.equal(parse('Prepare a PUB bill of SGD 5 reference "FRIDAY-2026"').kind,'bill');
+ assert.equal(parse('Prepare a transfer of SGD 5 to 1088800201 description "Friday at 15:30"').kind,'transfer');
+ assert.throws(()=>parse('Prepare a PUB bill of SGD 5 reference INV-1 next Friday'),e=>e.status===400&&/date|time/i.test(e.message));
+ assert.equal(parse('Prepare a PUB bill of SGD 5 reference INV FRIDAY-2026').reference,'INV FRIDAY-2026');
+ for(const timing of ['in December','during December','December 1','on the first of December','next business day','by the end of this month'])assert.throws(()=>parse('Transfer SGD 5 to 1088800201 '+timing),e=>e.status===400&&/date|time/i.test(e.message),timing);
+ for(const name of ['Friday Utilities','December 1 Utilities','Monthly Utilities','Quarterly Utilities']){const draft=extractDraft('Prepare a bill payment of SGD 5 to '+name,{},accounts,[{id:'custom',name}]);assert.equal(draft.billerId,'custom');assert.equal(draft.kind,'bill');assert.equal(draft.frequency,undefined);}
+ assert.equal(parse('May I prepare a transfer of SGD 5 to 1088800201?').kind,'transfer');
+});
+
+test('Several requested payments cannot become a form for just the first payment',()=>{
+ for(const text of ['Transfer SGD 5 to 1088800201 and 50 to Liquidity reserve','Transfer 5 to 1088800201 and then 50 to 1088800201','Transfer SGD 5 to Liquidity reserve, then send 50 to 1088800201'])assert.throws(()=>parse(text),e=>e.status===400&&/one payment|single payment/i.test(e.message),text);
+ assert.equal(parse('Transfer SGD 5 to 1088800201 description "and 50 to reserve"').toAccountNumber,'1088800201');
+ assert.throws(()=>parse('Prepare a PUB bill of SGD 5 reference INV-1 and 50 to Liquidity reserve'),e=>e.status===400&&/one payment|single payment/i.test(e.message));
+ for(const recipients of ['1088800201 and 1088800202','1088800201 or 1088800202','1088800201, 1088800202'])assert.throws(()=>parse('Transfer SGD 5 to '+recipients),e=>e.status===400&&/single recipient/i.test(e.message),recipients);
+ assert.equal(parse('Transfer SGD 5 to 1088800201 from Liquidity reserve').fromAccountId,'2');
+});
+
+test('Conversational account selections retain exact labels and refuse competing matches',()=>{
+ for(const source of ['my account Liquidity reserve','the Liquidity reserve account','Liquidity reserve instead','my Liquidity reserve, please'])assert.equal(parse('Transfer SGD 5 from '+source+' to 1088800201').fromAccountId,'2',source);
+ for(const target of ['Liquidity reserve instead','my account Liquidity reserve','the Liquidity reserve account'])assert.equal(parse('to '+target,{kind:'transfer',amount:'5'}).toAccountNumber,'1088800102',target);
+ assert.equal(parse('to account 1088800201 instead',{kind:'transfer',amount:'5'}).toAccountNumber,'1088800201');
+ const labeled=[...accounts,{id:'3',name:'Liquidity reserve instead',number:'1088800103'}];
+ assert.throws(()=>extractDraft('Transfer SGD 5 to Liquidity reserve instead',{},labeled,[]),e=>e.status===400);
+});
+
+test('Quoted payment descriptions are preserved separately from references and financial instructions',()=>{
+ for(const text of ['Prepare a PUB bill of SGD 5 reference INV-1 description "Friday at 15:30"','Prepare a PUB bill of SGD 5 description "Friday at 15:30" reference INV-1']){
+  const draft=parse(text);assert.equal(draft.reference,'INV-1');assert.equal(draft.description,'Friday at 15:30');assert.equal(draft.kind,'bill');assert.equal(draft.scheduledAt,undefined);
+ }
+ const draft=parse('Prepare a transfer of SGD 5 to 1088800201 description "SGD 50 from Liquidity reserve weekly"');
+ assert.equal(draft.amount,'5');assert.equal(draft.fromAccountId,undefined);assert.equal(draft.kind,'transfer');assert.equal(draft.description,'SGD 50 from Liquidity reserve weekly');
+ assert.equal(parse('description ""',{kind:'transfer',description:'Old note'}).description,'');
+ assert.throws(()=>parse('Transfer SGD 5 description "Invoice" description "Refund"'),e=>e.status===400);
+ assert.throws(()=>parse('Transfer SGD 5 description "'+('x'.repeat(101))+'"'),e=>e.status===400);
 });
