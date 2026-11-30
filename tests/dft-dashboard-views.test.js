@@ -42,6 +42,49 @@ test('Chart-style corrections use the last affirmative choice and leave negated 
  for(const [message,expected] of [["Don't use a bar chart; use a line chart.",'line'],["Don't display it as a line chart.",'bar'],['Show it as a bar graph, then use a line chart instead.','line'],['Show it as a line chart, then as a table.','table'],['Not a line graph, please.','bar']])assert.equal(views.messageOptions(message,{chartType:'bar'}).presentation.chartType,expected,message);
 });
 
+test('Refresh corrections and ordinary weekly/manual wording retain the final requested setting',()=>{
+ for(const [message,expected] of [['Save this chart; do not refresh it weekly. Actually, refresh it every week.','weekly'],['Save this chart and update it each week.','weekly'],['Save this chart and refresh it manually.','manual'],['Save this chart and refresh it on demand.','manual'],['Save this chart and refresh it weekly, but do not update it every week.','manual'],['Save this chart as "Weekly review". Actually, refresh it manually.','manual']])assert.equal(views.messageOptions(message).refreshCadence,expected,message);
+});
+
+test('Grounded unquoted dashboard names remain data while later settings still apply',()=>{
+ const {savedOptions}=require('../banking/agents/response');
+ for(const message of ['Save this chart as Weekly line chart.','Save this chart under Weekly line chart.','Keep my Weekly line chart chart.']){
+  const options=savedOptions(message,{title:'Weekly line chart'},{chartType:'bar'});
+  assert.equal(options.title,'Weekly line chart');assert.equal(options.presentation.chartType,'bar');assert.equal(options.refreshCadence,undefined);
+ }
+ const options=savedOptions('Save this chart as Weekly line chart and refresh it weekly using a line chart.',{title:'Weekly line chart'},{chartType:'bar'});
+ assert.equal(options.presentation.chartType,'line');assert.equal(options.refreshCadence,'weekly');
+ const literal='Q4 [Ops].* Weekly line chart';
+ assert.equal(savedOptions('Save this chart as '+literal+'.',{title:literal},{chartType:'bar'}).refreshCadence,undefined);
+ assert.throws(()=>savedOptions('Save this chart as "Weekly line chart".',{title:'line chart'},{chartType:'bar'}),e=>e.status===400);
+});
+
+test('Saved-dashboard names containing ordinals or chart numbers do not become list selections',()=>{
+ const {requestedSavedDashboard:select}=require('../banking/agents/response');
+ for(const title of ['First chart review','Chart 1 audit','First chart review [Q4]']){
+  const listed=[{id:'other',title:'Operating summary'},{id:'target',title}];
+  for(const message of ['Open "'+title+'".','Open '+title+'.'])assert.equal(select(message,listed)?.id,'target',message);
+  assert.equal(select('Open "'+title+'", the first chart.',listed),null,'Conflicting selection outside the title still needs clarification.');
+  assert.equal(select('Open "'+title+'", the second chart.',listed)?.id,'target');
+  assert.equal(select('Open the second chart.',listed)?.id,'target');
+  assert.equal(select('Open chart number 1.',listed)?.id,'other');
+  for(const request of ['Open the first chart or the second chart.','Open the first chart, chart number 2.'])assert.equal(select(request,listed),null,request);
+  assert.equal(select('Open the first chart, chart number 1.',listed)?.id,'other');
+  assert.equal(select('Open "Unknown chart".',listed),null);
+ }
+});
+
+test('Exact names containing quotes keep their identity instead of selecting an embedded shorter name',()=>{
+ const {requestedSavedDashboard:select}=require('../banking/agents/response');
+ for(const title of ['Supplier "North" review',"Supplier 'North' review",'Supplier [North] review']){
+  const listed=[{id:'short',title:'North'},{id:'target',title},{id:'other',title:'Other view'}];
+  for(const message of ['Open my saved dashboard "'+title+'".','Open my saved dashboard '+title+'.'])assert.equal(select(message,listed)?.id,'target',message);
+  assert.equal(select('Open "North".',listed)?.id,'short');
+  assert.equal(select('Open "Unknown" and '+title+'.',listed),null);
+  assert.equal(select('Open '+title+' and North.',listed),null);
+ }
+});
+
 pg('Saving a displayed bar chart retains its style across weekly saving and reopening',async t=>{
  const f=await fixture(t,{http:false}),user=(await actors(f.db)).alex;
  await require('../banking/assistant-preferences').update(f.db,user,{chartType:'line'});
@@ -190,6 +233,23 @@ pg('Assistant lists and reopens only owned saved dashboards as inline data',asyn
  assert.equal(ambiguous.savedDashboards.length,2);assert.equal(ambiguous.companyDashboard,undefined,'multiple saved views require a user choice');
  assert.deepEqual(await financial(f.db),before);
 });
+pg('Customer and administrator literal chart titles reopen without wording repairs or financial changes',async t=>{
+ const f=await fixture(t,{http:false}),users=await actors(f.db),before=await financial(f.db);
+ for(const user of [users.alex,users.jamie])for(const [index,title]of ['Weekly [Ops] summary','Budget [E1]','Monthly [E9] review','Second chart review','Chart 2 audit','Supplier "North" review',"Supplier 'North' review"].entries()){
+  const saved=await views.save(f.db,user,{title,definition:{...definition,period:{kind:'rolling',days:90+index}}});let calls=0;
+  const ai={mode:'openai',inspect:async()=>({available:true}),chat:async messages=>{
+   calls++;const steps=messages.filter(row=>row.role==='tool');
+   if(!steps.length)return {tool_calls:[{function:{name:'list_saved_dashboards',arguments:{}}}]};
+   if(steps.length===1)return {tool_calls:[{function:{name:'open_saved_dashboard',arguments:{viewId:saved.view.id}}}]};
+   const quote=title.includes('"')?"'":'"';return {content:'Your '+quote+title+quote+' chart is open [E2].'};
+  }};
+  const result=await createAgents({db:f.db,model:ai}).execute(user,'assistant',{message:'Open my "'+title+'" chart.'});
+  assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(calls,3);
+  assert.equal(result.companyDashboard.savedView.title,title);assert.equal(result.companyDashboard.savedView.id,saved.view.id);assert.deepEqual(result.actions,[]);
+ }
+ assert.deepEqual(await financial(f.db),before);
+});
+
 pg('A model cannot open an invented saved view or skip the owned saved list',async t=>{
  const f=await fixture(t,{http:false}),users=await actors(f.db),saved=await views.save(f.db,users.alex,{definition});
  for(const listed of [false,true]){

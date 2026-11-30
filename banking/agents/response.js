@@ -95,9 +95,9 @@ function actionRequested(message,{action,requestQuote,legacy=false,draftFieldRep
  return Boolean(legacy);
 }
 function savedOptions(message,args,defaults){
- const options=require('../dashboard-views').messageOptions(message,defaults);
+ if(args.title!==undefined&&(typeof args.title!=='string'||args.title.trim().length<2||args.title.length>80||!normalized(message).includes(normalized(args.title))))throw new HttpError(400,'Use a dashboard title supplied in your message.');
+ const options=require('../dashboard-views').messageOptions(message,{...defaults,title:args.title});
  if(args.title!==undefined){
-  if(typeof args.title!=='string'||args.title.trim().length<2||args.title.length>80||!normalized(message).includes(normalized(args.title)))throw new HttpError(400,'Use a dashboard title supplied in your message.');
   if(options.title&&normalized(options.title)!==normalized(args.title))throw new HttpError(400,'Choose an unambiguous dashboard title.');
   options.title=args.title;
  }
@@ -133,15 +133,24 @@ function compatibleEnquiry(tool,previous){
  return null;
 }
 function requestedSavedDashboard(message,listed,previous=[]){
- const text=normalized(message),quoted=[...text.matchAll(/(?:^|[\s(])(?:"([^"]+)"|'(.+?)')(?=$|[\s.,!?;)])/g)].map(match=>match[1]||match[2]);
- const mentions=title=>{let at=-1;while((at=text.indexOf(title,at+1))!==-1)if(!/[\p{L}\p{N}_]/u.test(text[at-1]||'')&&!/[\p{L}\p{N}_]/u.test(text[at+title.length]||''))return true;return false;};
- const named=listed.filter(view=>quoted.length?quoted.includes(normalized(view.title)):mentions(normalized(view.title)));
- if(quoted.length&&named.length!==1)return null;
+ const text=normalized(message),quoted=[...text.matchAll(/(?:^|[\s(])(?:"([^"]+)"|'(.+?)')(?=$|[\s.,!?;)])/g)].map(match=>{const title=match[1]||match[2],start=match.index+match[0].indexOf(title);return {title,start,end:start+title.length};});
+ const mentions=title=>{const spans=[];let at=-1;while((at=text.indexOf(title,at+1))!==-1)if(!/[\p{L}\p{N}_]/u.test(text[at-1]||'')&&!/[\p{L}\p{N}_]/u.test(text[at+title.length]||''))spans.push({start:at,end:at+title.length});return spans;};
+ const candidates=listed.map(view=>({view,title:normalized(view.title),spans:mentions(normalized(view.title))}));
+ const inside=(inner,outer)=>inner.start>=outer.start&&inner.end<=outer.end&&(inner.start>outer.start||inner.end<outer.end);
+ // Quotes and shorter names inside a full retrieved title are label data.
+ // Separate quoted targets and separately mentioned views still require a choice.
+ const controls=quoted.filter(quote=>!candidates.some(candidate=>candidate.spans.some(span=>inside(quote,span))));
+ const named=candidates.filter(candidate=>candidate.spans.some(span=>!candidates.some(other=>other!==candidate&&other.spans.some(outer=>inside(span,outer))))&&(!controls.length||controls.some(quote=>quote.title===candidate.title))).map(candidate=>candidate.view);
+ if(controls.length&&(named.length!==1||controls.some(quote=>quote.title!==normalized(named[0].title))))return null;
+ // A verified name such as "First chart review" is a label, not an ordinal.
+ // Keep any separately requested position so conflicting choices still fail.
+ const selectionText=named.length===1?text.replace(new RegExp('(^|[^\\p{L}\\p{N}_])'+normalized(named[0].title).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?=$|[^\\p{L}\\p{N}_])','gu'),(_whole,boundary)=>boundary+'[named view]'):text;
  const words=['first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth'];
- const ordinal=text.match(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d{1,2}(?:st|nd|rd|th))\s+(?:one|chart|dashboard|view)\b/);
- const numbered=text.match(/\b(?:chart|dashboard|view)\s+(?:number\s*|#\s*)?(\d{1,2})\b/);
  const choices=previous.length?previous:listed;
- const position=ordinal?(ordinal[1]==='last'?choices.length:words.includes(ordinal[1])?words.indexOf(ordinal[1])+1:parseInt(ordinal[1],10)):numbered?Number(numbered[1]):null;
+ const positions=[...selectionText.matchAll(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d{1,2}(?:st|nd|rd|th))\s+(?:one|chart|dashboard|view)\b/g)].map(match=>match[1]==='last'?choices.length:words.includes(match[1])?words.indexOf(match[1])+1:parseInt(match[1],10));
+ positions.push(...[...selectionText.matchAll(/\b(?:chart|dashboard|view)\s+(?:number\s*|#\s*)?(\d{1,2})\b/g)].map(match=>Number(match[1])));
+ if(new Set(positions).size>1)return null;
+ const position=positions[0]??null;
  const selected=position===null?null:listed.find(view=>view.id===choices[position-1]?.id);
  if(named.length>1||position!==null&&(!selected||named.length===1&&named[0].id!==selected.id))return null;
  const sole=listed.length===1&&/\b(?:it|that one|(?:my|the|this|that)(?: only| sole)?(?: saved)? (?:chart|dashboard|view))\b/.test(text)?listed[0]:null;

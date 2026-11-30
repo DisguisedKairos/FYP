@@ -26,6 +26,35 @@ test('Month comparisons and calendar quarters retain all requested months in Sin
  for(const wording of ['October and September 2026','July and August and September 2026'])assert.throws(()=>requestedPeriod(wording,{now}),e=>e.status===400);
 });
 
+test('Alternative explicit dates and months require selection rather than becoming a range or default month',()=>{
+ const now=()=>Date.parse('2026-11-30T04:00:00Z');
+ for(const question of ['Generate a finance report for 1 November 2026 or 20 November 2026.','Show my transactions for October or November 2026.','Show my transactions for either October 2026 or November 2026.','Show my balances on 01/11/2026 or 20/11/2026.','Graph my activity for 2026-11-01 or 2026-11-20.'])assert.throws(()=>requestedPeriod(question,{now}),e=>e.status===400,question);
+ assert.deepEqual(requestedPeriod('Generate a report from 1 November 2026 to 20 November 2026.',{now}),{from:'2026-11-01',to:'2026-11-20'});
+ assert.deepEqual(requestedPeriod('Show transactions for October 2026, credit or debit.',{now}),{from:'2026-10-01',to:'2026-10-31'});
+ assert.deepEqual(requestedPeriod('Compare October and November 2026.',{now}),{from:'2026-10-01',to:'2026-11-30'});
+});
+
+test('Calendar-year and year-to-date requests retain their year instead of silently using a month',()=>{
+ const now=()=>Date.parse('2026-11-30T04:00:00Z'),current={from:'2026-01-01',to:'2026-11-30'},previous={from:'2025-01-01',to:'2025-12-31'};
+ for(const phrase of ['in 2026','for the year 2026','during 2026','this year','current calendar year','year to date','year-to-date','YTD'])assert.deepEqual(requestedPeriod('Generate a finance report '+phrase+'.',{now}),current,phrase);
+ for(const phrase of ['2026','this year','previous calendar year','year to date','year-to-date','YTD'])assert.equal(require('../banking/assistant-period').isDateReply(phrase),true,phrase);
+ assert.equal(require('../banking/assistant-period').isDateReply('Explain the financial year'),false);
+ for(const phrase of ['for 2025','last year','previous calendar year'])assert.deepEqual(requestedPeriod('Show my transactions '+phrase+'.',{now}),previous,phrase);
+ assert.deepEqual(requestedPeriod('2026',{now}),current);
+ for(const phrase of ['for 2025 or 2026','for 2025 and 2026','for 2027','next year','for the year 0000'])assert.throws(()=>requestedPeriod('Generate a report '+phrase+'.',{now}),e=>e.status===400,phrase);
+ assert.deepEqual(requestedPeriod('Show activity for October 2025.',{now}),{from:'2025-10-01',to:'2025-10-31'});
+ assert.deepEqual(requestedPeriod('Show my payments for SGD 2026.',{now}),{});
+ assert.deepEqual(requestedPeriod('Find transactions containing "1234 and 5678".',{now}),{});
+ const boundary=()=>Date.parse('2026-12-31T16:30:00Z');assert.deepEqual(requestedPeriod('year to date',{now:boundary}),{from:'2027-01-01',to:'2027-01-01'});
+});
+
+test('Quoted transaction search text does not silently become a report date filter',()=>{
+ const now=()=>Date.parse('2026-11-30T04:00:00Z');
+ for(const question of ["Find my transactions containing \"October 2026\".","Find my transactions containing \"for 2026\".","Find my transactions containing 'October 2026'.","Find my transactions containing “October 2026”.","Find my transactions with reference \"today\".","Find payments with description \"last month\".","Find my transactions with reference:\"today\".","Find payments with description=\"last month\".","Find transactions containing 'Supplier's October 2026'."])assert.deepEqual(requestedPeriod(question,{now}),{},question);
+ assert.deepEqual(requestedPeriod('Find transactions containing "October 2026" from 2026-11-01 to 2026-11-20.',{now}),{from:'2026-11-01',to:'2026-11-20'});
+ assert.deepEqual(requestedPeriod('Generate a report from "1 November 2026" to "20 November 2026".',{now}),{from:'2026-11-01',to:'2026-11-20'});
+});
+
 test('Currency values and account numbers never become calendar dates in a natural payment enquiry',()=>{
  for(const message of ['Could you put together the review form to move SGD 10.00 from 1099100101 to 1099100201?','How much is available in account 1099100101?','What would S$100.50 mean for my available balance?'])assert.deepEqual(requestedPeriod(message,{now}),{});
  assert.deepEqual(requestedPeriod('Show transactions in account 1099100101 between 2026-10-01 and 2026-10-31 for SGD 10.00',{now}),{from:'2026-10-01',to:'2026-10-31'});
@@ -127,7 +156,7 @@ test('Finance report periods are derived from user text and the model cannot sup
   for(const [message,expected] of [['today',{from:'2026-11-10',to:'2026-11-10'}],['yesterday',{from:'2026-11-09',to:'2026-11-09'}],['last 7 days',{from:'2026-11-04',to:'2026-11-10'}],['last month',{from:'2026-10-01',to:'2026-10-31'}],['from 2026-01-01 to 2026-01-31',{from:'2026-01-01',to:'2026-01-31'}]]){
     assert.deepEqual(Object.fromEntries(finance.paramsForMessage('Download a finance report '+message,{now})),expected);
   }
-  assert.throws(()=>finance.paramsForMessage('A finance report last year',{now}),e=>e.status===400);
+  assert.deepEqual(Object.fromEntries(finance.paramsForMessage('A finance report last year',{now})),{from:'2025-01-01',to:'2025-12-31'});
   assert.throws(()=>argumentsFor('get_finance_report',{userId:'2'}),e=>e.status===400);
   assert.deepEqual(Object.keys(toolSchema('get_finance_report').function.parameters.properties),['reusePrevious']);
   assert.equal(toolSchema('get_finance_report').function.parameters.properties.reusePrevious.type,'boolean');
@@ -227,6 +256,42 @@ pg('Invalid assistant report periods ask for clarification without errors, inven
     assert.equal(result.status,200,JSON.stringify(result.data));assert.equal(result.data.clarification,true);assert.equal(result.data.narrativeWithheld,undefined);assert.equal(result.data.financeReport,undefined);
     assert.ok(result.data.items.some(i=>i.title==='Please clarify the report period'));assert.deepEqual(result.data.actions,[]);
   }
+});
+
+pg('Alternative dates clarify every read-only financial output and a chosen month resumes the original task',async t=>{
+ const clock=()=>Date.parse('2026-11-30T04:00:00Z'),f=await fixture(t,{http:false,now:clock});
+ const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;
+ for(const email of ['alex@greenlink.demo','jamie@greenlink.demo'])for(const [name,message]of [['get_finance_report','Generate a finance report for October or November 2026.'],['get_accounts','What were my balances on 1 November 2026 or 20 November 2026?'],['search_transactions','Show my transactions on 01/11/2026 or 20/11/2026.'],['get_company_activity','Graph my company activity for October or November 2026.']]){
+  const user=await actor(f.db,email),ai={mode:'openai',inspect:async()=>({available:true}),chat:async messages=>{
+   assert.notEqual(messages.find(row=>row.role==='user').content,'year to date','A dates-only reply must resume its original read task.');
+   const calls=messages.filter(row=>row.role==='tool');if(!calls.length)return {tool_calls:[{function:{name,arguments:{}}}]};
+   const data=JSON.parse(calls.at(-1).content).data;
+   return {content:data.needsClarification?'Which reporting period would you like me to use [E1]?':'Your requested activity is shown below [E1].'};
+  }},agents=createAgents({db:f.db,now:clock,model:ai});
+  const first=await agents.execute(user,'assistant',{message});assert.equal(first.clarification,true,name);assert.equal(first.narrativeWithheld,undefined,first.narrativeIssue);assert.equal(first.financeReport,undefined);assert.equal(first.companyDashboard,undefined);assert.deepEqual(first.actions,[]);
+  const chosen=await agents.execute(user,'assistant',{message:'October 2026',previousRunId:first.runId});
+  assert.equal(chosen.clarification,undefined,name);assert.equal(chosen.narrativeWithheld,undefined,chosen.narrativeIssue);assert.equal(chosen.steps[0].tool,name);
+  const recorded=(await agents.detail(user,chosen.runId)).steps[0].result;
+  assert.equal(recorded.period.from,'2026-10-01');assert.equal(recorded.period.to,'2026-10-31');
+  const annual=await agents.execute(user,'assistant',{message:'year to date',previousRunId:first.runId});assert.equal(annual.clarification,undefined,name);assert.equal(annual.narrativeWithheld,undefined,annual.narrativeIssue);
+  const yearData=(await agents.detail(user,annual.runId)).steps[0].result;assert.equal(yearData.period.from,'2026-01-01');assert.equal(yearData.period.to,'2026-11-30');
+ }
+ assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);
+});
+
+pg('Literal dated search terms find owned receipts across months and still respect an explicit range',async t=>{
+ const clock=()=>Date.parse('2026-11-30T04:00:00Z'),f=await fixture(t,{http:false,now:clock});
+ const old=await row(f.db,{description:'October 2026',at:'2026-10-19T04:00:00Z'}),recent=await row(f.db,{description:'October 2026',at:'2026-11-19T04:00:00Z'});
+ await row(f.db,{email:'jamie@greenlink.demo',description:'October 2026',at:'2026-11-19T04:00:00Z'});
+ const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,ai={mode:'openai',inspect:async()=>({available:true}),chat:async messages=>messages.some(m=>m.role==='tool')?{content:'Your matching receipts are shown below [E1].'}:{tool_calls:[{function:{name:'search_transactions',arguments:{q:'October 2026'}}}]}};
+ const agents=createAgents({db:f.db,now:clock,model:ai}),user=await actor(f.db);
+ for(const [suffix,expected]of [['',[old,recent]],[' from 2026-11-01 to 2026-11-30',[recent]]]){
+  const result=await agents.execute(user,'assistant',{message:'Find my transactions containing "October 2026"'+suffix+'.'});
+  assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(result.clarification,undefined);
+  const data=(await agents.detail(user,result.runId)).steps[0].result;assert.deepEqual(data.transactions.map(row=>row.id).sort(),expected.sort());
+  const filters=result.actions.find(action=>action.page==='activity').filters;assert.equal(filters.q,'October 2026');assert.equal(filters.from,suffix?'2026-11-01':undefined);
+ }
+ assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);
 });
 
 pg('A dates-only follow-up resumes the pending read-only enquiry and unrelated questions discard it',async t=>{

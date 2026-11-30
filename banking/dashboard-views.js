@@ -94,17 +94,25 @@ async function refreshDue(db,{now=Date.now,limit=10}={}){
  return {refreshed,failed};
 }
 async function remove(db,user,id){return db.transaction(async client=>{await assertCurrentUser(client,user,{lock:true});const row=(await client.query('DELETE FROM saved_dashboard_views WHERE id=$1 AND user_id=$2 RETURNING id',[validId(id),user.id])).rows[0];if(!row)throw new HttpError(404,'Saved dashboard not found.');await client.query("INSERT INTO audit_log(actor_id,target_user_id,event_type,metadata) VALUES($1,$1,'dashboard_view.removed',$2)",[user.id,{viewId:row.id}]);return {removed:true};});}
-function messageOptions(message,{chartType='bar'}={}){
+function messageOptions(message,{chartType='bar',title}={}){
  const options={presentation:{...DEFAULT_PRESENTATION,chartType}};
- const instructions=message.replace(/\b(?:as|under|named|called|title(?:d)?|save|keep|bookmark|pin|store|open|reopen)\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\u201c[^\u201d\r\n]*\u201d|\u2018[^\u2019\r\n]*\u2019)|\b(?:my|the|this|that)\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\u201c[^\u201d\r\n]*\u201d|\u2018[^\u2019\r\n]*\u2019)\s+(?:chart|dashboard|view|graph)\b/gi,'[label]').replace(/\u2019/g,"'");
+ let instructions=message.replace(/\b(?:as|under|named|called|title(?:d)?|save|keep|bookmark|pin|store|open|reopen)\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\u201c[^\u201d\r\n]*\u201d|\u2018[^\u2019\r\n]*\u2019)|\b(?:my|the|this|that)\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\u201c[^\u201d\r\n]*\u201d|\u2018[^\u2019\r\n]*\u2019)\s+(?:chart|dashboard|view|graph)\b/gi,'[label]').replace(/[\u2018\u2019]/g,"'");
+ if(typeof title==='string'){
+  const label=title.trim().replace(/[\u2018\u2019]/g,"'").replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/\s+/g,'\\s+');
+  instructions=instructions.replace(new RegExp('\\b(?:as|under|named|called|title(?:d)?|save|keep|bookmark|pin|store|open|reopen)\\s+'+label+'(?=\\s|[.!?;,]|$)','gi'),'[label]').replace(new RegExp('\\b(?:my|the|this|that)\\s+'+label+'\\s+(?:chart|dashboard|view|graph)\\b','gi'),'[label]');
+ }
  for(const chart of instructions.matchAll(/\b(bar|line)\s+(?:chart|graph)\b|\b(?:as|in)\s+(?:a\s+)?(table)\b/gi)){
   const prefix=instructions.slice(0,chart.index);
   const negated=/\b(?:do not|don't|dont|never|no|not)\s+(?:(?:use|show|display|render|make|draw|switch|change|convert)\s+)?(?:(?:it|this|that|the chart|the graph)\s+)?(?:(?:as|in|to)\s+)?(?:(?:a|the)\s+)?$|\b(?:instead of|rather than)\s+(?:(?:a|the)\s+)?$/i.test(prefix);
   if(!negated)options.presentation.chartType=(chart[1]||chart[2]).toLowerCase();
  }
  const named=message.match(/\bas\s+(?:"([^"]{2,80})"|\u201c([^\u201d]{2,80})\u201d|'([^']{2,80})'|\u2018([^\u2019]{2,80})\u2019)/i);if(named)options.title=titleFor(named.slice(1).find(value=>value!==undefined));
- const noWeekly=/\b(?:do not|don't|never|without)\s+(?:\w+\s+){0,3}(?:refresh|refreshing|update|updating)\b.{0,30}\b(?:weekly|every week)\b|\bno weekly refresh\b/i.test(instructions);
- if(noWeekly)options.refreshCadence='manual';else if(/\bweekly\b|\bevery week\b/i.test(instructions))options.refreshCadence='weekly';
+ for(const cadence of instructions.matchAll(/\b(?:weekly|(?:every|each)\s+week|once\s+(?:a|per|every)\s+week|manually|manual(?=\s+(?:refresh|updates?))|on[ -]demand)\b/gi)){
+  const prefix=instructions.slice(0,cadence.index).split(/[.!?;,\r\n]|\b(?:but|actually|however)\b/i).at(-1);
+  const denied=/\b(?:do not|don't|dont|never|without|stop)\s+(?:\w+\s+){0,3}(?:refresh|refreshing|update|updating|run|keep|make)\b.{0,45}$|\b(?:no|not|never|without|disable|stop|cancel|turn off)\s+(?:(?:the|a|any|automatic|automated)\s+){0,2}$|\b(?:instead of|rather than)\s*$/i.test(prefix);
+  if(/^(?:manual|on[ -]demand)/i.test(cadence[0])){if(!denied)options.refreshCadence='manual';}
+  else options.refreshCadence=denied?'manual':'weekly';
+ }
  return options;
 }
 module.exports={list,detail,save,configure,refresh,refreshDue,remove,canonical,presentation,paramsFor,readDefinition,saveIntent,followup,messageOptions,DEFAULT_PRESENTATION};

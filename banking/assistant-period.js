@@ -53,12 +53,15 @@ function explicitDates(message,year){
   return dates;
 }
 function requestedPeriod(message,{now=Date.now}={}){
+  // Literal search terms and record descriptions may themselves contain dates.
+  // Reporting dates outside these explicitly labelled strings still apply.
+  message=message.replace(/\b(?:containing|reference|ref|description)(?:[ \t]+is|[ \t]*[:=])?[ \t]*(?:"[^"\r\n]*"|'[^\r\n]*?'(?=\s|[.!?,;:]|$)|\u201c[^\u201d\r\n]*\u201d|\u2018[^\r\n]*?\u2019(?=\s|[.!?,;:]|$))/gi,'[record text]');
   message=expandNamedRanges(normalizeDurations(message));
   // Currency values and ten-digit account numbers are financial identifiers,
   // not shorthand calendar dates or the endpoints of a date range.
   message=message.replace(/(?:\bSGD\s*|S\$\s*|\$\s*)[-+]?\d[\d,.]*/gi,'[amount]').replace(/\b\d{10}\b/g,'[account]');
   const today=day(now()),year=Number(today.slice(0,4)),dates=explicitDates(message,year);
-  const relatives=[...message.matchAll(/\b(?:today|yesterday|tomorrow|(?:this|current|last|previous|next)\s+(?:week|month|quarter)|(?:last|past)\s+\d+\s+(?:days?|weeks?|months?))\b/gi)];
+  const relatives=[...message.matchAll(/\b(?:today|yesterday|tomorrow|year[ -]to[ -]date|ytd|(?:this|current|last|previous|next)\s+(?:(?:calendar\s+)?year|week|month|quarter)|(?:last|past)\s+\d+\s+(?:days?|weeks?|months?))\b/gi)];
   if(relatives.length){
     const endpoints=[...dates.map(date=>({...date,kind:'date'})),...relatives.map(match=>({kind:'relative',index:match.index,end:match.index+match[0].length,text:match[0]}))].sort((a,b)=>a.index-b.index);
     const joins=endpoints.slice(1).map((last,index)=>message.slice(endpoints[index].end,last.index).trim());
@@ -73,6 +76,7 @@ function requestedPeriod(message,{now=Date.now}={}){
   }
   if(dates.length){
     if(dates.length>2)throw fail();
+    if(dates.length===2&&/^\s*or\s*$/i.test(message.slice(dates[0].end,dates[1].index)))throw fail();
     let from=dates[0].value,to=dates[1]?.value;
     if(!to){
       const before=message.slice(0,dates[0].index),after=message.slice(dates[0].end);
@@ -83,6 +87,7 @@ function requestedPeriod(message,{now=Date.now}={}){
     return {from,to};
   }
   const candidates=[...message.matchAll(new RegExp('\\b('+MONTHS+')(?:\\s+(\\d{4}))?\\b','gi'))];
+  if(candidates.slice(1).some((last,index)=>/^\s*or\s*$/i.test(message.slice(candidates[index].index+candidates[index][0].length,last.index))))throw fail();
   const monthRanges=candidates.slice(1).map((last,index)=>({first:candidates[index],last})).filter(({first,last})=>/^\s*(?:and|to|through|until|[-\u2013\u2014])\s*$/i.test(message.slice(first.index+first[0].length,last.index)));
   if(monthRanges.length===1){
     const {first,last}=monthRanges[0];
@@ -140,14 +145,24 @@ function requestedPeriod(message,{now=Date.now}={}){
     const from=format(y,m,1),end=new Date(Date.UTC(y,m,0)).toISOString().slice(0,10);
     return {from,to:from.slice(0,7)===today.slice(0,7)?today:end};
   }
+  const relativeYear=/\b(this|current|last|previous|next)\s+(?:calendar\s+)?year\b|\byear[ -]to[ -]date\b|\bytd\b/i.exec(message);
+  const statedYears=[...message.matchAll(/\b(\d{4})\b/g)].filter(match=>/\b(?:(?:in|for|during)(?:\s+(?:the\s+)?(?:calendar\s+)?year(?:\s+of)?)?|(?:calendar\s+)?year(?:\s+of)?)\s*$/i.test(message.slice(0,match.index))||/^\s*\d{4}[\s.!?]*$/.test(message));
+  if(statedYears.length>1||statedYears.length&&/\b\d{4}\s+(?:or|and|to|through|until|[-\u2013\u2014])\s+\d{4}\b/i.test(message))throw fail();
+  if(relativeYear||statedYears.length){
+    const relative=relativeYear?year+(/last|previous/i.test(relativeYear[1]||'')?-1:/next/i.test(relativeYear[1]||'')?1:0):null;
+    const selected=statedYears.length?Number(statedYears[0][1]):relative;
+    if(selected>year||relative!==null&&selected!==relative)throw fail();
+    const from=format(selected,1,1),to=selected===year?today:format(selected,12,31);
+    dateRange(new URLSearchParams({from,to}));return {from,to};
+  }
   if(/\btoday\b/i.test(message))return {from:today,to:today};
   if(/\b(?:dates?|yesterday|tomorrow|weeks?|years?|quarters?|hours?)\b|\b(?:last|past|this|previous|current|next)\s+(?:\w+\s+)?(?:days?|months?)\b|\b(?:since|until|before|after)\s+(?:\d|today|a date|date)\b/i.test(message))throw fail();
   return {};
 }
 function isDateReply(message){
   message=normalizeDurations(message);
-  const remaining=message.replace(QUARTERS,'').replace(/\b\d+(?:st|nd|rd|th)\b/gi,'').replace(new RegExp('\\b(?:'+MONTHS+'|from|to|and|between|on|for|the|since|until|through|today|yesterday|this|last|past|current|previous|days?|weeks?|months?|quarters?|dates?|please|yes)\\b','gi'),'').replace(/[\d\s,./!?-]/g,'');
-  return !remaining&&new RegExp('\\d|today|yesterday|this|last|past|current|previous|date|quarter|\\b(?:'+MONTHS+')\\b','i').test(message);
+  const remaining=message.replace(QUARTERS,'').replace(/\b\d+(?:st|nd|rd|th)\b/gi,'').replace(new RegExp('\\b(?:'+MONTHS+'|from|to|and|between|on|for|the|since|until|through|today|yesterday|this|last|past|current|previous|days?|weeks?|months?|quarters?|calendar|years?|ytd|dates?|please|yes)\\b','gi'),'').replace(/[\d\s,./!?-]/g,'');
+  return !remaining&&new RegExp('\\d|today|yesterday|this|last|past|current|previous|date|quarter|year|ytd|\\b(?:'+MONTHS+')\\b','i').test(message);
 }
 function clarification(error){
   if(!(error instanceof HttpError)||error.status!==400)throw error;

@@ -115,6 +115,21 @@ test('Saved dashboards reopen and refresh in chat across sign-ins while staying 
  assert.deepEqual(page.errors,[]);
 });
 
+test('Saved-chart titles keep reference-shaped text while actual evidence markers remain hidden',async t=>{
+ const agentModel={mode:'openai',inspect:async()=>({available:true}),chat:async messages=>{
+  const steps=messages.filter(row=>row.role==='tool');
+  if(!steps.length)return {tool_calls:[{function:{name:'list_saved_dashboards',arguments:{}}}]};
+  if(steps.length===1)return {tool_calls:[{function:{name:'open_saved_dashboard',arguments:{viewId:JSON.parse(steps[0].content).data.views[0].id}}}]};
+  return {content:'Your "Budget [E1]" chart is open [E2].'};
+ }};
+ const {f,page}=await open(t,1280,agentModel),client=f.client();await client.login();
+ assert.equal((await client.request('/api/dashboard-views',{method:'POST',body:{title:'Budget [E1]',definition:{scope:'all',company:'',period:{kind:'rolling',days:90}}}})).status,200);
+ await ask(page,'Open my "Budget [E1]" chart.');
+ assert.equal(await page.evaluate('document.querySelector(".from-assistant:last-child .assistant-message-text").textContent'),'Your "Budget [E1]" chart is open.');
+ assert.equal(await page.evaluate('document.querySelector(".from-assistant:last-child .assistant-evidence").open'),false);
+ assert.equal(await page.evaluate('document.querySelector("#assistant-error").textContent'),'');assert.deepEqual(page.errors,[]);
+});
+
 test('A delayed inline dashboard cannot return after logout or overwrite another operator chat',async t=>{
  const {page}=await open(t);
  await ask(page,'Show my company transaction dashboard');await page.waitFor('!!document.querySelector("[data-company-dashboard]")');

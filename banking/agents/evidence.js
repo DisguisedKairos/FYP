@@ -50,10 +50,18 @@ function withoutInputChoiceCounts(text,results){
 }
 function narrativeIssue(reply, report, { results = [], evidence = [], requireCitations = false } = {}) {
   reply=reply.normalize('NFKC');
-  if(/\[(?!(?:E\d+)\])[^\]\n]{1,120}\]|\b(?:SGD|S?\$)\s*(?:\[(?!E\d+\])|\{|<)|\b(?:insert|replace with)\s+(?:the\s+)?(?:amount|balance|figure|value)\b/i.test(reply))return 'The answer contains an unresolved placeholder. Refer to the retrieved figures in the application instead of inserting template text.';
+  const plain = reply.replace(/[*_`]/g, '').replace(/[\u2018\u2019]/g, "'");
+  const openedViews=results.filter(r=>r.tool==='open_saved_dashboard'&&r.value.view&&r.value.period).map(r=>r.value.view);
+  const savedViews=results.filter(r=>r.tool==='save_company_dashboard'&&r.value.saved).map(r=>r.value.view).filter(Boolean);
+  const titles=(openedViews.length?openedViews:savedViews.length?savedViews:results.filter(r=>r.tool==='list_saved_dashboards').flatMap(r=>r.value.views||[])).map(view=>view.title).filter(title=>typeof title==='string').map(title=>title.normalize('NFKC').replace(/[*_`]/g,'').replace(/[\u2018\u2019]/g,"'").toLowerCase());
+  const caption=/(?:["\u201c]([^"\u201d]+)["\u201d]|'(.+?)')(\s+(?:chart|dashboard|view)\b)/gi;
+  // Retrieved names can contain brackets or reference-shaped text. They are
+  // labels, so exclude exact quoted captions from placeholders and citations.
+  const withoutLabels=plain.replace(caption,(whole,double,single,noun)=>titles.includes((double||single).toLowerCase())?'the selected'+noun:whole);
+  if(/\[(?!(?:E\d+)\])[^\]\n]{1,120}\]|\b(?:SGD|S?\$)\s*(?:\[(?!E\d+\])|\{|<)|\b(?:insert|replace with)\s+(?:the\s+)?(?:amount|balance|figure|value)\b/i.test(withoutLabels))return 'The answer contains an unresolved placeholder. Refer to the retrieved figures in the application instead of inserting template text.';
   if(/<\/?[a-z][^>]*>|\[E\d+\][.!?,;:。！？、，；：\u3010\u3011]*[\p{L}\p{N}]/iu.test(reply))return 'The answer contains markup or malformed text adjoining an evidence reference. Use plain banking prose with separated references.';
   if(/[{}\x60]|<\/?(?:analysis|think)>|<\|(?:analysis|final|assistant)\|>|\bJSON\s+(?:mode|schema|format|object)\b|\b(?:response|output)\s+(?:mode|schema|object)\b|\b(?:output|return)\s+only\s+(?:valid\s+)?JSON\b|\b(?:need|ensure|must)\s+(?:no|only)\s+(?:numeric|digits?|numbers?)\b|\b(?:must|need to)\s+(?:meet|follow|satisfy|match)\s+(?:the\s+)?(?:output\s+|response\s+)?format\b|\b(?:format requested object|(?:ensure|need) valid JSON|YIELD_[A-Z_]+)\b/i.test(reply))return 'The answer contains formatting remnants or model drafting instructions. Return only the customer-facing banking explanation.';
-  const plain = reply.replace(/[*_`]/g, '').replace(/[\u2018\u2019]/g, "'");
+
   const periodClarification=results.length>0&&results.every(r=>['get_accounts','get_finance_report','search_transactions','get_company_activity'].includes(r.tool)&&r.value?.complete===false&&r.value.needsClarification===true&&r.value.clarificationType==='period');
   if(periodClarification){
     const claims=plain.replace(/\b(?:no\s+(?:(?:finance|financial|activity|transaction)\s+)?(?:report|chart|dashboard)\s+(?:(?:has|have|been|was|were|is|are)\s+)*(?:generated|created|prepared|ready)|(?:report|chart|dashboard)\s+(?:is|was)\s+not\s+(?:generated|created|prepared|ready))\b/gi,'[unresolved report]');
@@ -80,17 +88,10 @@ function narrativeIssue(reply, report, { results = [], evidence = [], requireCit
   if(investigated.length===1&&investigated[0]?.status==='completed')executionClaims=executionClaims.replace(/\bthe\s+(?:(?:recorded|investigated|selected)\s+)?(?:payment|transaction)\s+was\s+completed\b(?=\s*(?:[.!?;,]|\[E\d+\]|$))/gi,'[recorded completed status]');
   if (/\b(?:I|we)\s+(?:have\s+)?(?:sent|executed|approved|rejected|cancelled|canceled|settled|debited|credited|changed the rule)\b|\b(?:payment|transfer|transaction|bill)\s+(?:has been|was|is now|successfully)\s+(?:sent|executed|approved|settled|paid|completed)\b/i.test(executionClaims)) return 'An agent claimed an action outside its authority.';
   if (/\b(?:risk\s+|model\s+|combined\s+)?score\s*:?\s*\d+\s*(?:\/|out of)\s*(?!100\b)\d+/i.test(plain)) return 'Invalid risk-score scale.';
-  const cited = [...plain.matchAll(/\[(E\d+)\]/g)].map(match => match[1]), valid = new Set(evidence.map(e => e.id));
+  const cited = [...withoutLabels.matchAll(/\[(E\d+)\]/g)].map(match => match[1]), valid = new Set(evidence.map(e => e.id));
   if (requireCitations && ((!periodClarification&&!cited.length) || cited.some(id => !valid.has(id)))) return 'The interpretation must cite evidence retrieved in this run.';
-  let qualitative = plain.replace(/\[E\d+\]/g, '').replace(/^\s*\d+[.)]\s+/gm, '');
-  const openedViews=results.filter(r=>r.tool==='open_saved_dashboard'&&r.value.view&&r.value.period).map(r=>r.value.view);
-  const savedViews=results.filter(r=>r.tool==='save_company_dashboard'&&r.value.saved).map(r=>r.value.view).filter(Boolean);
-  const titles=(openedViews.length?openedViews:savedViews.length?savedViews:results.filter(r=>r.tool==='list_saved_dashboards').flatMap(r=>r.value.views||[])).map(view=>view.title).filter(title=>typeof title==='string').map(title=>title.normalize('NFKC').replace(/[*_`]/g,'').replace(/[\u2018\u2019]/g,"'").toLowerCase());
-  const caption=/(?:["\u201c]([^"\u201d]+)["\u201d]|'(.+?)')(\s+(?:chart|dashboard|view)\b)/gi;
-  if(openedViews.length&&[...qualitative.matchAll(caption)].some(match=>!titles.includes((match[1]||match[2]).toLowerCase())))return 'The chart title differs from the view actually opened. Refer to the selected chart instead of altering its name.';
-  // Exact quoted saved-chart titles are labels, not financial values. Only
-  // captions naming retrieved views are exempt; other numbers remain screened.
-  qualitative=qualitative.replace(caption,(whole,double,single,noun)=>titles.includes((double||single).toLowerCase())?'[verified chart label]'+noun:whole);
+  let qualitative = withoutLabels.replace(/\[E\d+\]/g, '').replace(/^\s*\d+[.)]\s+/gm, '');
+  if(openedViews.length&&[...plain.matchAll(caption)].some(match=>!titles.includes((match[1]||match[2]).toLowerCase())))return 'The chart title differs from the view actually opened. Refer to the selected chart instead of altering its name.';
   // Verified report scope is not an invented financial value. Amounts, counts
   // and dates outside the retrieved scope still pass the checks below.
   const periods=results.filter(r=>['get_accounts','get_finance_report','search_transactions','get_company_activity','open_saved_dashboard'].includes(r.tool)).map(r=>r.value?.period).filter(Boolean);

@@ -162,6 +162,21 @@ test('Saved-chart lists cannot support opening claims and exact caption labels c
  assert.match(narrativeIssue('Your “Operations 2025” chart has a balance of SGD 2025 [E1].',null,{...options,results:[opened]}),/Numerical/);
 });
 
+test('Exact saved-chart bracket labels are data and never replace evidence citations',()=>{
+ const options={evidence,requireCitations:true};
+ for(const title of ['Weekly [Ops] summary','Budget [E1]','Monthly [E9] review']){
+  const result={tool:'open_saved_dashboard',value:{view:{id:'owned',title},period:{from:'2026-11-01',to:'2026-11-30'}}};
+  const text='Your "'+title+'" chart is open [E1].';
+  assert.equal(narrativeIssue(text,null,{...options,results:[result]}),null,title);
+  assert.ok(narrativeIssue('Your "'+title+'" chart is open.',null,{...options,results:[result]}),'The title must not supply a citation.');
+  assert.ok(narrativeIssue(text+' Your balance is SGD 999.',null,{...options,results:[result]}));
+  assert.ok(narrativeIssue('Your "'+title+'" chart is open [E9].',null,{...options,results:[result]}));
+ }
+ const saved={tool:'save_company_dashboard',value:{saved:true,view:{id:'owned',title:'Weekly [Ops] summary'}}};
+ assert.equal(narrativeIssue('Your "Weekly [Ops] summary" chart is saved privately [E1].',null,{...options,results:[saved]}),null);
+ for(const text of ['Your "Unknown [Ops]" chart is open [E1].','Your balance is [amount] [E1].','Your "Weekly [Ops] summary" chart is open; insert the amount [E1].'])assert.ok(narrativeIssue(text,null,{...options,results:[saved]}),text);
+});
+
 pg('Malformed model captions are corrected without exposing discarded formatting instructions',async t=>{
  const f=await fixture(t,{http:false}),user=await actor(f.db),before=await balances(f.db);let calls=0;
  const broken='The account details are shown below [E1]. ]} This is JSON mode exact. Ensure no numeric.';
