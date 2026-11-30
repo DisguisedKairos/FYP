@@ -191,3 +191,42 @@ test('Chat advisory cards show prominent citations, practical checks and escaped
  const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');const source=fs.readFileSync(path.join(__dirname,'../public/js/public-research.js'),'utf8').replace(/^import .*;\r?\n/gm,'').replace(/^export /gm,'');const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const context={esc,fullDate:v=>v,URL};vm.runInNewContext(source+';globalThis.render=publicResearchHtml;',context);
  const result=news.validate(reply(news.prepare([report()],{now})),news.prepare([report()],{now}));result.insights[0].headline='<img src=x onerror=alert(1)>';const html=context.render({newsInsights:result});assert.match(html,/Consider human review/);assert.match(html,/independent trusted|operational safeguards/);assert.match(html,/class="news-insight-source"/);assert.match(html,/https:\/\/www.csa.gov.sg\//);assert.match(html,/Chat-only advisory flags/);assert.match(html,/&lt;img/);assert.doesNotMatch(html,/<img/);assert.match(html,/noopener noreferrer/);
 });
+
+
+test('Missing industry profiles need an explicit explanation and cannot satisfy a separate account enquiry',()=>{
+ const value=news.profileRequired({now}),results=[{tool:'get_market_insights',value}],options={results,evidence:[{id:'E1'}],requireCitations:true};
+ const message='Show current news for my industry and advise what to flag.';
+ assert.equal(relevanceIssue(message,results),null);
+ assert.equal(require('../banking/agents/evidence').narrativeIssue('No registered business profile is attached, so tailored industry news is unavailable. Ask for general market news instead [E1].',null,options),null);
+ assert.match(require('../banking/agents/evidence').narrativeIssue('Current industry developments suggest supply risks [E1].',null,options),/registered business profile/);
+ assert.ok(relevanceIssue('Show current industry news and also show my balances.',results));
+ assert.deepEqual(value.insights,[]);assert.deepEqual(value.sources,[]);
+});
+
+pg('Staff and customers without a business profile receive industry-news clarification without substitute research or flags',async t=>{
+ const f=await fixture(t,{http:false,now});let searches=0,assessments=0;
+ for(const role of ['admin','customer']){
+  const user=(await f.db.query("INSERT INTO users(name,email,password_hash,role) VALUES('No business profile',$1,'test-only-unused',$2) RETURNING *",[role+'-no-profile@example.test',role])).rows[0],before=await financial(f.db);
+  const model={mode:'openai',inspect:async()=>({available:true}),research:async()=>{searches++;throw Error('No substitute industry research is allowed');},assessNews:async()=>{assessments++;throw Error('No advisory can be generated without sources');},chat:async messages=>{
+   const calls=messages.filter(m=>m.role==='tool');
+   if(calls.length===2)return {content:'No registered business profile is linked to your account, so industry news and advisory flags are unavailable. Ask for general market news instead [E2].'};
+   return {tool_calls:[{function:{name:calls.length?'analyze_news_insights':'get_market_insights',arguments:calls.length?{}:{topic:'industry'}}}]};
+  }};
+  const result=await createAgents({db:f.db,model,now}).execute(user,'assistant',{message:'Show current news for my industry and advise what to flag.'});
+  assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(result.clarification,true);assert.equal(result.newsInsights.status,'unavailable');assert.deepEqual(result.newsInsights.insights,[]);assert.deepEqual(result.publicResearch,[]);
+  const detail=await createAgents({db:f.db,model,now}).detail(user,result.runId);assert.ok(detail.steps.every(s=>s.result.clarificationType==='business_profile'));
+  assert.equal((await f.db.query('SELECT status FROM agent_runs WHERE id=$1',[result.runId])).rows[0].status,'completed');assert.deepEqual(await financial(f.db),before);
+ }
+ assert.equal(searches,0);assert.equal(assessments,0);
+});
+
+pg('Missing own-industry context does not block a subsequent explicit general-market request',async t=>{
+ const f=await fixture(t,{http:false,now}),user=(await f.db.query("INSERT INTO users(name,email,password_hash,role) VALUES('Unregistered reviewer','market-only@example.test','test-only-unused','admin') RETURNING *")).rows[0];let general=false,searches=0;
+ const model={mode:'openai',inspect:async()=>({available:true}),research:async request=>{searches++;assert.notEqual(request.topic,'industry');return report();},chat:async messages=>{
+  if(messages.some(m=>m.role==='tool'))return {content:general?'Current public market sources are shown below [E1].':'No registered business profile is linked to your account, so industry news is unavailable. Ask for general market news instead [E1].'};
+  return {tool_calls:[{function:{name:'get_market_insights',arguments:{topic:general?'general':'industry'}}}]};
+ }};
+ const agents=createAgents({db:f.db,model,now}),first=await agents.execute(user,'assistant',{message:'Show news for my industry.'});assert.equal(first.clarification,true);assert.equal(searches,0);
+ general=true;const next=await agents.execute(user,'assistant',{message:'Show general market news instead.',previousRunId:first.runId});
+ assert.equal(next.narrativeWithheld,undefined,next.narrativeIssue);assert.equal(next.clarification,undefined);assert.equal(next.publicResearch.length,1);assert.equal(searches,1);
+});

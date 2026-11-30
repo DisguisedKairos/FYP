@@ -50,7 +50,7 @@ async function context(db,user){
 }
 async function searchContext(db,user){
  const value=await read(db,user);
- if(!value.available)throw new HttpError(400,'A registered business profile is needed for your industry news. You can ask for general market news instead.');
+ if(!value.available)throw Object.assign(new HttpError(400,'A registered business profile is needed for your industry news. You can ask for general market news instead.'),{code:'BUSINESS_PROFILE_REQUIRED'});
  const profile=forIndustry(value.industry);
  return {industryTopic:require('./counterparty-news').industryTopic(value.industry),sourceDomains:profile.sourceDomains,markets:value.settings.markets.map(code=>MARKETS[code]),operations:value.settings.operations.map(code=>profile.operations[code]),priorities:value.settings.priorities.map(code=>PRIORITIES[code])};
 }

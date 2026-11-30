@@ -125,6 +125,8 @@ function narrativeIssue(reply, report, { results = [], evidence = [], requireCit
     .replace(/\b(?:does not|do not|cannot|can't|will not|would not)\s+(?:itself\s+)?(?:flag|approve|authorize|execute|submit|change)\s+(?:(?:a|the|this|that|any)\s+)?(?:payments?|transactions?|transfers?|actions?)\s+(?:or|nor)\s+guarantees?\b/gi,'[qualified uncertainty]')
     .replace(/\b(?:does not|do not|can not|will not|would not|cannot|can't|no|without(?: any)?|not a)\s+(?:(?:funding|payment|supply|procurement)\s+)?guarantees?\b|\bnot\s+(?:guaranteed|(?:confirmed|proven)\s+fraud)\b/gi, '[qualified uncertainty]');
   if (/\b(?:definitely|certainly|proven|confirmed)\s+(?:fraud|fraudulent|safe|legitimate)|\b(?:no|zero)\s+(?:fraud|risk)\b|\bfraud[ -]free\b|\bguarantee(?:d|s)?\b/i.test(claims)) return 'The interpretation overstates what the evidence establishes.';
+  const profileRequired=results.some(r=>r.value?.clarificationType==='business_profile');
+  if(profileRequired&&(!/\b(?:business|company|industry)\s+profile\b/i.test(plain)||!/\b(?:no|missing|needed|required|unavailable|not available|cannot|can't|register|add|attach)\b/i.test(plain)))return 'Explain that the signed-in account needs a registered business profile for its industry news; do not invent or substitute tailored research.';
   const newsAdvice=[...results].reverse().find(r=>r.tool==='analyze_news_insights')?.value;
   if(newsAdvice?.status==='unavailable'&&!/\b(?:unavailable|no cited (?:public )?news|no searchable|insufficient (?:news|evidence)|cannot|can't|could not|couldn't|not available)\b/i.test(plain))return 'The sourced news advisory is unavailable; explain the coverage limitation without claiming advisory findings.';
   if (/\bno evidence of (?:fraud|anomalies)|\bany potential (?:obligations|payments|bills)\b/i.test(plain)) return 'The interpretation exceeds the scope of the retrieved banking checks.';
@@ -199,7 +201,7 @@ function relevanceIssue(message, results, intent) {
   // omits the word news. Do not demand an unrelated private risk assessment
   // before the final semantic answer can be requested and validated.
   const newsAdvice=require('../news-insights').requested(message)||tools.has('analyze_news_insights');
-  if(newsAdvice&&!tools.has('analyze_news_insights'))return 'Retrieve sourced public news and its advisory analysis before offering the requested news advice or flags.';
+  if(newsAdvice&&!tools.has('analyze_news_insights')&&!results.some(r=>r.value?.clarificationType==='business_profile'))return 'Retrieve sourced public news and its advisory analysis before offering the requested news advice or flags.';
   // Public implications are not requests for an account projection. Remove only
   // those qualified phrases; retain owned metrics and separate banking clauses.
   const financialMessage = newsAdvice ? message

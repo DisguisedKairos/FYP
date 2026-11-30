@@ -53,6 +53,10 @@ function evidenceChoices(input){
  });
 }
 
+function profileRequired({now=Date.now}={}){
+ const reason='Your signed-in account has no registered business profile, so industry-specific news and advisory flags are unavailable. Ask for general market news instead. No industry or company was substituted.';
+ return {status:'unavailable',needsClarification:true,clarificationType:'business_profile',title:'Business profile required for industry news',checkedAt:new Date(now()).toISOString(),reason,summary:reason,parts:[],sources:[],insights:[],coverageGaps:[],omittedParts:0,actions:[],items:[{title:'Business profile required',detail:reason}],scope:'No industry news was researched and no advisory flags or banking actions were generated.'};
+}
 function unavailable({now=Date.now,assessmentUnverified=false}={}){
   if(assessmentUnverified)return {status:'unavailable',checkedAt:new Date(now()).toISOString(),summary:'Public news was retrieved and is shown below. The automated advisory could not be validated, so no advisory flags were generated. Review the dated sources and verify their relevance to your business before deciding on further checks.',insights:[],coverageGaps:[],omittedParts:0,actions:[],items:[],scope:'The sourced briefing remains available. No validated advisory, company clearance, fraud finding or banking action was produced.'};
  return {status:'unavailable',checkedAt:new Date(now()).toISOString(),summary:'No cited public news is available for an advisory in this request. No news-based flags were generated. Verify the legal company names or request fresh sourced industry news.',insights:[],coverageGaps:[],omittedParts:0,actions:[],items:[],scope:'Missing public coverage does not establish company safety, misconduct or sanctions clearance. No news assessment or banking action was performed.'};
@@ -81,4 +85,4 @@ function validate(reply,input){
  });
  return {status:'completed',checkedAt:input.checkedAt,businessContext:input.businessContext,summary:body.summary.trim(),insights,omittedParts:input.omittedParts,coverageGaps:input.coverageGaps,scope:input.scope,modelResponse:reply.modelResponse,actions:[],items:[]};
 }
-module.exports={requested,industryRequest,prepare,evidenceChoices,unavailable,validate,SYSTEM,TOOL,ACTIONS};
+module.exports={requested,industryRequest,prepare,evidenceChoices,unavailable,profileRequired,validate,SYSTEM,TOOL,ACTIONS};

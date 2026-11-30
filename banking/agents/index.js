@@ -352,9 +352,13 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
           output=scan.reports.find(r=>r.kind==='counterparty_news')||{status:'unavailable',kind:'market',title:'Industry news coverage',checkedAt:scan.checkedAt,parts:[],sources:[],scope:'Industry news was unavailable in the current counterparty scan. No additional search or company finding was made.'};
         }else{
           const priorPublic=name==='research_public_company'&&previous.lastPublicCompany===args.companyName;
-          const request=ownIndustry?await newsInsights.industryRequest(db,acting,{now}):publicResearch.requestFor(name==='research_public_company'?'company':'market',args,priorPublic?message+'\nPreviously selected public company: '+previous.lastPublicCompany:message,{topic:preferences.marketTopic,now});
-          if(name==='research_public_company')context.lastPublicCompany=args.companyName;
-          output=await trackedResearch(request);
+          let request;
+          try{request=ownIndustry?await newsInsights.industryRequest(db,acting,{now}):publicResearch.requestFor(name==='research_public_company'?'company':'market',args,priorPublic?message+'\nPreviously selected public company: '+previous.lastPublicCompany:message,{topic:preferences.marketTopic,now});}
+          catch(error){if(!ownIndustry||error.code!=='BUSINESS_PROFILE_REQUIRED')throw error;output=newsInsights.profileRequired({now});}
+          if(request){
+            if(name==='research_public_company')context.lastPublicCompany=args.companyName;
+            output=await trackedResearch(request);
+          }
         }
       }else if(name==='analyze_news_insights'){
         const publicReports=results.filter(r=>['get_market_insights','research_public_company','get_banking_context'].includes(r.tool)).map(r=>r.value).filter(r=>r.status!=='unavailable');
@@ -362,7 +366,11 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
         const businessContext=await businessAdvisory.context(db,acting);
         let input;
         try{input=newsInsights.prepare([...new Set([...publicReports,...(scan?.reports||[])])],{now,gaps:(scan?.failures||[]).map(f=>f.kind),businessContext});}
-        catch(error){if(error.code!=='NEWS_EVIDENCE_UNAVAILABLE'||!scan)throw error;output=newsInsights.unavailable({now});}
+        catch(error){
+          const missingProfile=results.some(r=>r.value.clarificationType==='business_profile');
+          if(error.code!=='NEWS_EVIDENCE_UNAVAILABLE'||!scan&&!missingProfile)throw error;
+          output=missingProfile?newsInsights.profileRequired({now}):newsInsights.unavailable({now});
+        }
         if(input){
           if(newsEvaluations++)throw new HttpError(422,'Analyze one bounded set of sourced news per request.');
           if(typeof model.assessNews!=='function')throw new HttpError(503,'News advice is unavailable for the configured model. No advisory flags were invented.');
