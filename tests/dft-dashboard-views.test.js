@@ -335,3 +335,30 @@ pg('A saved dashboard list includes bookmarks created later in the same reply',a
  const combined=await createAgents({db:f.db,model:sequenceModel([{name:'list_saved_dashboards',arguments:{}},{name:'get_company_activity',arguments:{}},{name:'save_company_dashboard',arguments:{}}])}).execute(user,'assistant',{message:'List my saved dashboards and save an all-company dashboard.'});
  assert.ok(combined.savedDashboards.some(view=>view.id===combined.companyDashboard.savedView.id),'the saved list must include the bookmark created in this reply');
 });
+
+
+test('Model-inferred refresh cadence cannot be sourced from a chart title',()=>{
+ const {savedOptions}=require('../banking/agents/response');
+ for(const title of ['Weekly line chart','Manual review']){
+  const result=savedOptions('Save this chart as '+title+'.',{title,refreshCadence:title.startsWith('Weekly')?'weekly':'manual'},{chartType:'bar'});
+  assert.equal(result.refreshCadence,undefined);assert.equal(result.presentation.chartType,'bar');
+ }
+ const message='Save this chart as Weekly line chart and keep it current once every seven days.';
+ assert.equal(savedOptions(message,{title:'Weekly line chart',refreshCadence:'weekly',refreshRequestQuote:'keep it current once every seven days'},{chartType:'bar'}).refreshCadence,'weekly');
+ for(const refreshRequestQuote of ['Weekly line chart','as Weekly line chart','[label]','refresh it every seven days'])assert.throws(()=>savedOptions('Save this chart as Weekly line chart.',{title:'Weekly line chart',refreshCadence:'weekly',refreshRequestQuote},{chartType:'bar'}),e=>e.status===400,refreshRequestQuote);
+ assert.throws(()=>savedOptions('Save this chart and refresh it manually.',{refreshCadence:'weekly',refreshRequestQuote:'refresh it manually'},{chartType:'bar'}),e=>e.status===400);
+});
+
+pg('Saved chart receipts retain existing refresh settings when the title alone suggests a cadence',async t=>{
+ const f=await fixture(t,{http:false}),user=(await actors(f.db)).alex;
+ const first=await createAgents({db:f.db,model:sequenceModel([{name:'get_company_activity',arguments:{}}])}).execute(user,'assistant',{message:'Graph my transaction activity.'});
+ const save=async(message,args,previousRunId)=>createAgents({db:f.db,model:sequenceModel([{name:'save_company_dashboard',arguments:{requestQuote:message,...args}}])}).execute(user,'assistant',{message,previousRunId});
+ const saved=await save('Save this chart as Weekly line chart.',{title:'Weekly line chart',refreshCadence:'weekly'},first.runId);
+ assert.equal(saved.companyDashboard.savedView.refreshCadence,'manual');assert.equal(saved.companyDashboard.savedView.presentation.chartType,'bar');
+ const weekly=await save('Keep this chart and keep it current once every seven days.',{refreshCadence:'weekly',refreshRequestQuote:'keep it current once every seven days'},saved.runId);
+ assert.equal(weekly.companyDashboard.savedView.refreshCadence,'weekly');
+ const renamed=await save('Save this chart as Manual review.',{title:'Manual review',refreshCadence:'manual'},weekly.runId);
+ assert.equal(renamed.companyDashboard.savedView.refreshCadence,'weekly');assert.equal(renamed.companyDashboard.savedView.title,'Manual review');
+ const stored=(await f.db.query('SELECT arguments_json FROM agent_tool_calls WHERE run_id=$1',[weekly.runId])).rows;
+ assert.doesNotMatch(JSON.stringify(stored),/refreshRequestQuote|seven days/);
+});

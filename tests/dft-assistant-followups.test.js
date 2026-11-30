@@ -485,3 +485,30 @@ pg('Report-date exemptions cannot turn malformed currency amounts into an accept
  }
  assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);
 });
+
+
+test('Literal receipt search terms cannot activate or rewrite previous reporting filters',()=>{
+ const previous={tool:'search_transactions',arguments:{counterparty:'Harbour Supplies'},period:{from:'2026-10-01',to:'2026-10-31'}};
+ for(const message of ['Find transactions containing "the same dates".','Find receipts with reference "same period".','Find receipts with description \u201cthe original dates\u201d.']){
+  assert.equal(response.retainsPeriod(message,previous),false,message);
+  const result=response.resolveEnquiry('search_transactions',{q:'same period'},message,previous,{now});
+  assert.deepEqual(result.args,{q:'same period'});assert.equal(result.message,message);assert.equal(result.resumed,undefined);
+ }
+ const message='Find transactions containing "same period", keeping the same dates.';
+ const mixed=response.resolveEnquiry('search_transactions',{q:'same period'},message,previous,{now});
+ assert.equal(mixed.args.counterparty,'Harbour Supplies');assert.equal(mixed.args.q,'same period');assert.ok(mixed.message.includes('containing "same period"'));
+ assert.deepEqual(require('../banking/assistant-period').requestedPeriod(mixed.message,{now}),previous.period);
+ const changed=response.resolveEnquiry('search_transactions',{reusePrevious:true,q:'same period'},'Find receipts containing "same period" for November 2026.',previous,{now});
+ assert.deepEqual(require('../banking/assistant-period').requestedPeriod(changed.message,{now}),{from:'2026-11-01',to:'2026-11-28'});
+});
+
+pg('A fresh literal receipt search includes matches beyond the previous company and dates',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db),account=(await f.db.query('SELECT id FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0].id;
+ const wanted=randomUUID(),earlier=randomUUID();
+ for(const [id,counterparty,date] of [[earlier,'Harbour Supplies','2026-10-12T04:00:00Z'],[wanted,'Other Company','2026-11-12T04:00:00Z']])await f.db.query("INSERT INTO transactions(id,account_id,type,description,amount_cents,counterparty,status,reference,created_at,requested_at,completed_at,settlement_seq) VALUES($1,$2,'transfer','the same dates',-100,$3,'completed','LITERAL',$4,$4,$4,nextval('settlement_sequence'))",[id,account,counterparty,date]);
+ let selection={name:'search_transactions',args:{company:'Harbour Supplies'}};
+ const agents=createAgents({db:f.db,now,model:planner(()=>selection)}),first=await agents.execute(user,'assistant',{message:'Show my transactions with Harbour Supplies for October 2026.'});
+ selection={name:'search_transactions',args:{q:'the same dates'}};
+ const result=await agents.execute(user,'assistant',{message:'Start a fresh search across all my transactions containing "the same dates".',previousRunId:first.runId}),data=(await agents.detail(user,result.runId)).steps[0].result;
+ assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(data.filters.counterparty,undefined);assert.deepEqual(new Set(data.transactions.map(row=>row.id)),new Set([wanted,earlier]));
+});

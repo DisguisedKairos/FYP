@@ -94,13 +94,17 @@ async function refreshDue(db,{now=Date.now,limit=10}={}){
  return {refreshed,failed};
 }
 async function remove(db,user,id){return db.transaction(async client=>{await assertCurrentUser(client,user,{lock:true});const row=(await client.query('DELETE FROM saved_dashboard_views WHERE id=$1 AND user_id=$2 RETURNING id',[validId(id),user.id])).rows[0];if(!row)throw new HttpError(404,'Saved dashboard not found.');await client.query("INSERT INTO audit_log(actor_id,target_user_id,event_type,metadata) VALUES($1,$1,'dashboard_view.removed',$2)",[user.id,{viewId:row.id}]);return {removed:true};});}
-function messageOptions(message,{chartType='bar',title}={}){
- const options={presentation:{...DEFAULT_PRESENTATION,chartType}};
+function settingsInstructions(message,{title}={}){
  let instructions=message.replace(/\b(?:as|under|named|called|title(?:d)?|save|keep|bookmark|pin|store|open|reopen)\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\u201c[^\u201d\r\n]*\u201d|\u2018[^\u2019\r\n]*\u2019)|\b(?:my|the|this|that)\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\u201c[^\u201d\r\n]*\u201d|\u2018[^\u2019\r\n]*\u2019)\s+(?:chart|dashboard|view|graph)\b/gi,'[label]').replace(/[\u2018\u2019]/g,"'");
  if(typeof title==='string'){
   const label=title.trim().replace(/[\u2018\u2019]/g,"'").replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/\s+/g,'\\s+');
   instructions=instructions.replace(new RegExp('\\b(?:as|under|named|called|title(?:d)?|save|keep|bookmark|pin|store|open|reopen)\\s+'+label+'(?=\\s|[.!?;,]|$)','gi'),'[label]').replace(new RegExp('\\b(?:my|the|this|that)\\s+'+label+'\\s+(?:chart|dashboard|view|graph)\\b','gi'),'[label]');
  }
+ return instructions;
+}
+function messageOptions(message,{chartType='bar',title}={}){
+ const options={presentation:{...DEFAULT_PRESENTATION,chartType}};
+ const instructions=settingsInstructions(message,{title});
  for(const chart of instructions.matchAll(/\b(bar|line)\s+(?:chart|graph)\b|\b(?:as|in)\s+(?:a\s+)?(table)\b/gi)){
   const prefix=instructions.slice(0,chart.index);
   const negated=/\b(?:do not|don't|dont|never|no|not)\s+(?:(?:use|show|display|render|make|draw|switch|change|convert)\s+)?(?:(?:it|this|that|the chart|the graph)\s+)?(?:(?:as|in|to)\s+)?(?:(?:a|the)\s+)?$|\b(?:instead of|rather than)\s+(?:(?:a|the)\s+)?$/i.test(prefix);
@@ -115,4 +119,4 @@ function messageOptions(message,{chartType='bar',title}={}){
  }
  return options;
 }
-module.exports={list,detail,save,configure,refresh,refreshDue,remove,canonical,presentation,paramsFor,readDefinition,saveIntent,followup,messageOptions,DEFAULT_PRESENTATION};
+module.exports={list,detail,save,configure,refresh,refreshDue,remove,canonical,presentation,paramsFor,readDefinition,saveIntent,followup,messageOptions,settingsInstructions,DEFAULT_PRESENTATION};

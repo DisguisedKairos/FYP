@@ -103,13 +103,19 @@ function savedOptions(message,args,defaults){
  }
  if(args.refreshCadence!==undefined){
   if(!['manual','weekly'].includes(args.refreshCadence)||options.refreshCadence&&options.refreshCadence!==args.refreshCadence)throw new HttpError(400,'Choose a refresh setting consistent with your request.');
-  options.refreshCadence=args.refreshCadence;
+  // Inferred cadence must have its own user instruction, not title wording.
+  // Parsed instructions remain authoritative for existing callers.
+  if(options.refreshCadence===undefined&&args.refreshRequestQuote!==undefined){
+   const quote=args.refreshRequestQuote,instructions=require('../dashboard-views').settingsInstructions(message,{title:options.title});
+   if(typeof quote!=='string'||normalized(quote).length<3||!normalized(message).includes(normalized(quote))||!normalized(instructions).includes(normalized(quote)))throw new HttpError(400,'Quote the refresh instruction separately from the dashboard title.');
+   options.refreshCadence=args.refreshCadence;
+  }
  }
  return options;
 }
 const FILTERED_READS=['get_accounts','search_transactions','get_finance_report','get_company_activity'];
 const PERIOD_REFERENCE=/\b(?:(?:the same|those|these|same|original|selected|shown|existing)\s+(?:dates?|date range|period|range)|(?:the|that)\s+(?:dates|date range|period|range))\b/gi;
-function retainsPeriod(message,previous){return Boolean(previous?.period&&new RegExp(PERIOD_REFERENCE.source,'i').test(message));}
+function retainsPeriod(message,previous){return Boolean(previous?.period&&new RegExp(PERIOD_REFERENCE.source,'i').test(require('../assistant-period').withoutRecordText(message)));}
 function enquiryFor(tool,value){
  if(!FILTERED_READS.includes(tool)||!value||value.needsClarification||value.status&&value.status!=='ready')return null;
  const args={};
@@ -181,7 +187,10 @@ function resolveEnquiry(tool,args,message,previous,{now=Date.now}={}){
  if(!reusePrevious)return {args:resolved,message};
  // These phrases refer to a bound period, not an unfilled date field. Keep
  // every explicit new date intact, including invalid dates needing correction.
- if(compatible.period)message=message.replace(PERIOD_REFERENCE,'the reporting window');
+ if(compatible.period){
+  const instructions=require('../assistant-period').withoutRecordText(message);
+  message=message.replace(PERIOD_REFERENCE,(match,offset)=>instructions.slice(offset,offset+match.length)===match?'the reporting window':match);
+ }
  let period;try{period=require('../assistant-period').requestedPeriod(message,{now});}catch{return {args:resolved,message,boundCompany:previous.arguments?.company,resumed:true};}
  const readMessage=!period.from&&compatible.period?message+'\nFor the period '+compatible.period.from+' to '+compatible.period.to:message;
  return {args:resolved,message:readMessage,boundCompany:previous.arguments?.company,resumed:true};

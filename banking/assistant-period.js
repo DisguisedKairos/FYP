@@ -52,10 +52,13 @@ function explicitDates(message,year){
   for(const d of dates)if(!d.value)d.value=format(d.year||stated[0]||year,d.month,d.date);
   return dates;
 }
+function withoutRecordText(message){
+  return message.replace(/\b(?:containing|reference|ref|description)(?:[ \t]+is|[ \t]*[:=])?[ \t]*(?:"[^"\r\n]*"|'[^\r\n]*?'(?=\s|[.!?,;:]|$)|\u201c[^\u201d\r\n]*\u201d|\u2018[^\r\n]*?\u2019(?=\s|[.!?,;:]|$))/gi,match=>' '.repeat(match.length));
+}
 function requestedPeriod(message,{now=Date.now}={}){
   // Literal search terms and record descriptions may themselves contain dates.
   // Reporting dates outside these explicitly labelled strings still apply.
-  message=message.replace(/\b(?:containing|reference|ref|description)(?:[ \t]+is|[ \t]*[:=])?[ \t]*(?:"[^"\r\n]*"|'[^\r\n]*?'(?=\s|[.!?,;:]|$)|\u201c[^\u201d\r\n]*\u201d|\u2018[^\r\n]*?\u2019(?=\s|[.!?,;:]|$))/gi,'[record text]');
+  message=withoutRecordText(message);
   message=expandNamedRanges(normalizeDurations(message));
   // Currency values and ten-digit account numbers are financial identifiers,
   // not shorthand calendar dates or the endpoints of a date range.
@@ -192,4 +195,4 @@ function withoutReportDates(text,periods){
     return valid.some(p=>p.from.slice(0,7)<=prefix&&prefix<=p.to.slice(0,7))?'[retrieved report month]':label;
   });
 }
-module.exports={requestedPeriod,isDateReply,clarification,normalizeDurations,withoutReportDates};
+module.exports={requestedPeriod,isDateReply,clarification,normalizeDurations,withoutReportDates,withoutRecordText};
