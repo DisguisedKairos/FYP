@@ -111,6 +111,12 @@ async function balances(db,user,{now=Date.now}={}){
   },{isolation:'REPEATABLE READ',readOnly:true});
 }
 
+function recipientHistory(source,parameter){
+  const identified=Boolean(source.payee?.trim()),named=Boolean(source.counterparty?.trim());
+  return {kind:identified?'recorded_identifier':named?'recorded_name':'unavailable',value:identified?source.payee:named?source.counterparty:null,
+    condition:identified?`payee=$${parameter}`:named?`lower(btrim(counterparty))=lower(btrim($${parameter}))`:`($${parameter}::text IS NOT NULL AND FALSE)`,
+    limitation:identified||named?'Recorded identifiers or labels do not independently verify legal identity.':'The receipt has no usable recipient identifier or counterparty name; same-recipient history cannot be established.'};
+}
 async function investigation(db, user, { transactionId, now = Date.now } = {}) {
   await assertActor(db,user,{admin:true});
   if (typeof transactionId !== 'string' || !/^[A-Za-z0-9:_-]{1,150}$/.test(transactionId)) throw new HttpError(400,'Choose a transaction to investigate.');
@@ -125,19 +131,20 @@ async function investigation(db, user, { transactionId, now = Date.now } = {}) {
     const humanReview = review ? { exists:true, id:review.id, status:review.status, open:review.status!=='closed', version:review.version,
       reviewer:review.reviewer_name || null, outcome:review.outcome, reason:review.review_reason, resolvedAt:review.resolved_at?iso(review.resolved_at):null,
       screeningId:review.screening_id, priorityScore:review.score, signals:review.evidence_json.signals || [] } : { exists:false, open:false, status:'none' };
+    const recipient=recipientHistory(row,3);
     const prior = (await client.query(`SELECT count(*)::int AS count,COALESCE(avg(-amount_cents),0)::text AS average,
-      count(*) FILTER (WHERE payee=$3)::int AS same_payee,COALESCE(max(-amount_cents),0)::text AS maximum
-      FROM transactions WHERE account_id=$1 AND amount_cents<0 AND status='completed' AND completed_at<$2 AND id<>$4`, [row.account_id,row.requested_at,row.payee,row.id])).rows[0];
+      count(*) FILTER (WHERE ${recipient.condition})::int AS same_payee,COALESCE(max(-amount_cents),0)::text AS maximum
+      FROM transactions WHERE account_id=$1 AND amount_cents<0 AND status='completed' AND completed_at<$2 AND id<>$4`, [row.account_id,row.requested_at,recipient.value,row.id])).rows[0];
     const risk = row.risk_json || assessment?.result_json;
     const reasons = (risk?.reasons || []).map(r => typeof r === 'string' ? r : r.message).filter(Boolean);
     const average = Math.round(Number(prior.average));
     return { title: 'Fraud investigation brief', generatedAt: iso(now()), transaction: { id: row.id, accountSuffix: row.number.slice(-4), business: row.legal_name || 'Business profile required', amountCents: -amount(row.amount_cents), status: row.status, requestedAt: iso(row.requested_at), counterparty: row.counterparty },
       assessment: { available: Boolean(risk), modelScore: risk?.modelScore ?? null, combinedScore: risk?.score ?? null, scoreScale:100, decision: risk?.decision || 'unavailable', modelVersion: risk?.modelVersion || null, policyVersion: risk?.currentRuleVersion || risk?.ruleVersion || (assessment ? Number(assessment.policy_version) : null), initialPolicyVersion: assessment ? Number(assessment.policy_version) : null, reasons },
       monitoring, humanReview,
-      history: { priorCompletedOutgoing: prior.count, averageCents: average, maximumCents: amount(prior.maximum), samePayeeCount: prior.same_payee, amountMultiple: average > 0 ? Number((-Number(row.amount_cents)/average).toFixed(2)) : null },
+      history: { priorCompletedOutgoing: prior.count, averageCents: average, maximumCents: amount(prior.maximum), samePayeeCount: recipient.kind==='unavailable'?null:prior.same_payee,recipientMatch:recipient.kind,recipientMatchLimitation:recipient.limitation, amountMultiple: average > 0 ? Number((-Number(row.amount_cents)/average).toFixed(2)) : null },
       findings: [...reasons, ...new Set([...(monitoring.signals || []), ...(monitoring.model?.reasons || [])].map(s=>'Latest monitoring: '+s.message)),
         ...(humanReview.exists && humanReview.screeningId!==screening?.id ? humanReview.signals.map(s=>'Saved investigation evidence: '+s.message) : []),
-        ...(prior.same_payee === 0 ? ['No earlier completed outgoing payment to this payee was found on the source account.'] : []), ...(!prior.count ? ['Insufficient completed history for a reliable behavioral comparison.'] : [])],
+        ...(recipient.kind==='unavailable'?[recipient.limitation]:prior.same_payee===0?[recipient.kind==='recorded_name'?'No earlier completed outgoing payment with this recorded counterparty name was found on the source account.':'No earlier completed outgoing payment to this payee was found on the source account.']:[]), ...(!prior.count ? ['Insufficient completed history for a reliable behavioral comparison.'] : [])],
       nextSteps: ['Verify the business purpose and recipient through an independent channel.', 'Inspect the linked receipt and evidence before making a bank review decision.', 'Use the existing independent review screen; this brief does not approve, reject or prove fraud.'],
       limitations: ['Historical comparison uses payments completed before the requested time; explanations are evidence summaries, not a fraud verdict.', 'Current AI scoring is qualitative without validated fraud accuracy. Historical assessments retain their recorded provider and missing scores remain unavailable.'],
       evidence: [{ type:'transaction',id:row.id,label:'Payment receipt' }, ...(assessment ? [{type:'assessment',id:assessment.id,label:'Original assessment and input snapshot'}] : []),
@@ -214,13 +221,13 @@ function assistantItems(name,value){
         ...(value.humanReview.outcome?[{title:'Recorded human outcome',value:value.humanReview.outcome,detail:value.humanReview.reason,date:value.humanReview.resolvedAt}]:[]),
       ]:[]),
       {title:'Earlier completed outgoing payments',value:String(value.history.priorCompletedOutgoing)},
-      {title:'Earlier payments to this payee',value:String(value.history.samePayeeCount)},
+      {title:value.history.recipientMatch==='recorded_name'?'Earlier payments with this recorded name':'Earlier payments to this payee',value:value.history.samePayeeCount===null?'Unavailable':String(value.history.samePayeeCount),detail:value.history.recipientMatchLimitation},
       ...(value.history.priorCompletedOutgoing?[{title:'Earlier payment average',amountCents:value.history.averageCents},{title:'Earlier payment maximum',amountCents:value.history.maximumCents}]:[]),
       ...value.findings,
     ];
   }
   if(name==='get_related_payments')return [
-    {title:'Earlier completed payments shown',value:String(value.payments.length),detail:value.scope==='same_recipient'?'Up to 20 earlier payments to the same recorded recipient on this source account. Recorded identity is unverified.':'Up to 20 payments completed before the selected payment on the same source account; all recipients.'},
+    {title:'Earlier completed payments shown',value:value.recipientMatch==='unavailable'?'Unavailable':String(value.payments.length),detail:value.recipientMatch==='unavailable'?value.limitation:value.scope==='same_recipient'?'Up to 20 earlier payments to the same recorded recipient on this source account. Recorded identity is unverified.':'Up to 20 payments completed before the selected payment on the same source account; all recipients.'},
     ...value.payments.map(payment=>({title:payment.description,amountCents:payment.amountCents,date:payment.completedAt,detail:payment.counterparty+'; receipt '+payment.id})),
   ];
   if(name==='simulate_rule')return [
@@ -243,4 +250,4 @@ function assistantItems(name,value){
   ];
   return value.items||value.findings||[];
 }
-module.exports={liquidity,balances,fundingCoverage,investigation,simulation,reconciliation,assertActor,candidateRule,horizon,requestedHorizon,assistantItems};
+module.exports={liquidity,balances,fundingCoverage,investigation,simulation,reconciliation,assertActor,candidateRule,horizon,requestedHorizon,assistantItems,recipientHistory};

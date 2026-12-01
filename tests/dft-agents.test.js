@@ -117,7 +117,8 @@ pg('Fraud investigation and rule simulation retain recorded evidence without cha
     {...MODEL_INFO,modelScore:-1},
     {...MODEL_INFO,modelScore:95}
   ];
-  for(const result of archived)await f.db.query('INSERT INTO fraud_assessments(id,user_id,source_account_id,payload_hash,policy_version,policy_json,input_json,result_json) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[randomUUID(),1,source.id,'f'.repeat(64),policy.version,policy,{},result]);
+  const assessmentTime=(await f.db.query('SELECT created_at FROM fraud_assessments WHERE id=$1',[id])).rows[0].created_at;
+  for(const result of archived)await f.db.query('INSERT INTO fraud_assessments(id,user_id,source_account_id,payload_hash,policy_version,policy_json,input_json,result_json,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[randomUUID(),1,source.id,'f'.repeat(64),policy.version,policy,{},result,assessmentTime]);
   const evidenceBefore=(await f.db.query('SELECT id,result_json FROM fraud_assessments ORDER BY id')).rows;
   const simulation=await reports.simulation(f.db,reviewer,{ruleId:'high_value',patch:{threshold:50},days:30});
   assert.equal(simulation.skipped,archived.length);assert.equal(simulation.assessed,1);
@@ -395,4 +396,34 @@ pg('Repeated wording errors get bounded repairs and cannot leak unsupported numb
  const r=await createAgents({db:f.db,model}).execute(user,'assistant',{message:'Show my balance'});
  assert.equal(calls,4);assert.equal(r.narrativeWithheld,undefined);assert.doesNotMatch(r.reply,/123|five/);
  const repairs=(await f.db.query("SELECT count(*)::int AS n FROM audit_log WHERE event_type='ai.model_call' AND metadata->>'phase'='narrative_repair'")).rows[0].n;assert.equal(repairs,2);
+});
+
+
+pg('Legacy recipient-name history agrees between investigations and earlier-payment comparisons without crossing sources or dates',async t=>{
+ const now=()=>Date.parse('2026-12-01T04:00:00Z'),f=await fixture(t,{http:false,now}),users=await actors(f.db),source=(await f.db.query("SELECT id FROM accounts WHERE number='1020001001'")).rows[0].id,other=(await f.db.query("SELECT id FROM accounts WHERE number='1020002001'")).rows[0].id;
+ const ids={};
+ async function insert(key,account,counterparty,payee,at){ids[key]=randomUUID();await f.db.query("INSERT INTO transactions(id,account_id,type,description,amount_cents,counterparty,payee,status,reference,created_at,requested_at,completed_at,settlement_seq) VALUES($1,$2,'transfer','Recipient history payment',-100,$3,$4,'completed','HISTORY-BOUNDARY',$5,$5,$5,nextval('settlement_sequence'))",[ids[key],account,counterparty,payee,at]);}
+ await insert('first',source,'History Partner Ltd.',null,'2026-11-10T04:00:00Z');await insert('second',source,' history partner ltd. ','recorded-beneficiary','2026-11-15T04:00:00Z');
+ await insert('otherName',source,'Other Business Ltd.',null,'2026-11-16T04:00:00Z');await insert('otherSource',other,'History Partner Ltd.',null,'2026-11-17T04:00:00Z');
+ await insert('selected',source,'History Partner Ltd.',null,'2026-11-20T04:00:00Z');await insert('later',source,'History Partner Ltd.',null,'2026-11-21T04:00:00Z');
+ const before=await financialSnapshot(f.db),model=fakeModel(async messages=>{
+  const steps=messages.filter(m=>m.role==='tool');if(steps.length===2)return {content:'The investigation and earlier matching payments are shown below. Recorded names do not verify legal identity [E1][E2].'};
+  return {tool_calls:[{function:{name:steps.length?'get_related_payments':'investigate_transaction',arguments:{transactionId:ids.selected,...(steps.length?{sameRecipient:true}:{})}}}]};
+ });
+ const agents=createAgents({db:f.db,model,now}),result=await agents.execute(users.reviewer,'assistant',{message:'Investigate transaction '+ids.selected+' and show earlier payments to the same recorded company.'}),detail=await agents.detail(users.reviewer,result.runId),investigation=detail.steps[0].result,related=detail.steps[1].result;
+ assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(investigation.history.samePayeeCount,2);assert.equal(investigation.history.recipientMatch,'recorded_name');assert.equal(related.recipientMatch,'recorded_name');assert.deepEqual(new Set(related.payments.map(p=>p.id)),new Set([ids.first,ids.second]));
+ assert.equal(investigation.findings.some(s=>s.startsWith('No earlier completed outgoing')),false);assert.ok(result.items.some(i=>i.title==='Earlier payments with this recorded name'&&i.value==='2'));assert.match(investigation.history.recipientMatchLimitation,/do not independently verify legal identity/);
+ await f.db.query('UPDATE transactions SET payee=$2 WHERE id=$1',[ids.selected,'recorded-beneficiary']);const identified=await reports.investigation(f.db,users.reviewer,{transactionId:ids.selected,now});assert.equal(identified.history.samePayeeCount,1);assert.equal(identified.history.recipientMatch,'recorded_identifier');assert.deepEqual(await financialSnapshot(f.db),before);
+});
+
+pg('Missing recipient details produce unavailable comparison coverage instead of zero-history claims or anonymous matches',async t=>{
+ const now=()=>Date.parse('2026-12-01T04:00:00Z'),f=await fixture(t,{http:false,now}),users=await actors(f.db),source=(await f.db.query("SELECT id FROM accounts WHERE number='1020001001'")).rows[0].id,ids=[];
+ for(const at of ['2026-11-10T04:00:00Z','2026-11-20T04:00:00Z']){ids.push(randomUUID());await f.db.query("INSERT INTO transactions(id,account_id,type,description,amount_cents,counterparty,payee,status,reference,created_at,requested_at,completed_at,settlement_seq) VALUES($1,$2,'transfer','Unidentified historical payment',-100,'',NULL,'completed','UNKNOWN-RECIPIENT',$3,$3,$3,nextval('settlement_sequence'))",[ids.at(-1),source,at]);}
+ const investigated=await reports.investigation(f.db,users.reviewer,{transactionId:ids[1],now});assert.equal(investigated.history.samePayeeCount,null);assert.equal(investigated.history.recipientMatch,'unavailable');assert.equal(investigated.findings.some(s=>s.startsWith('No earlier completed outgoing')),false);assert.ok(reports.assistantItems('investigate_transaction',investigated).some(i=>i.title==='Earlier payments to this payee'&&i.value==='Unavailable'));
+ let sameRecipient=true;
+ const model=fakeModel(async messages=>messages.some(m=>m.role==='tool')?{content:sameRecipient?'Same-recipient history is unavailable because the receipt has no usable recipient details [E1].':'Earlier completed payments on the source account are shown below [E1].',intent:{mode:'banking_evidence',requiresResearch:false,requiredTools:['get_related_payments']}}:{tool_calls:[{function:{name:'get_related_payments',arguments:{transactionId:ids[1],sameRecipient}}}]});
+ const agents=createAgents({db:f.db,model,now}),result=await agents.execute(users.reviewer,'assistant',{message:'Show earlier payments to the same recipient as transaction '+ids[1]+'.'}),comparison=(await agents.detail(users.reviewer,result.runId)).steps[0].result;
+ assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(comparison.recipientMatch,'unavailable');assert.deepEqual(comparison.payments,[]);assert.equal(comparison.status,'unavailable');assert.ok(result.items.some(i=>i.title==='Earlier completed payments shown'&&i.value==='Unavailable'));
+ sameRecipient=false;const all=await agents.execute(users.reviewer,'assistant',{message:'Include all recipients on that source account.',previousRunId:result.runId}),whole=(await agents.detail(users.reviewer,all.runId)).steps[0].result;
+ assert.equal(all.narrativeWithheld,undefined,all.narrativeIssue);assert.equal(whole.scope,'source_account');assert.equal(whole.status,undefined);assert.equal(whole.recipientMatch,undefined);assert.ok(whole.payments.some(p=>p.id===ids[0]));
 });

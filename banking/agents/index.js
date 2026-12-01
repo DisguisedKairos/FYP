@@ -158,9 +158,9 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
     const actor=await reports.assertActor(db,user);
     const source=(await db.query(`SELECT t.account_id,t.requested_at,t.payee,t.counterparty FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.id=$1 ${actor.role==='admin'?'':'AND a.user_id=$2'}`,actor.role==='admin'?[transactionId]:[transactionId,user.id])).rows[0];
     if(!source)throw new HttpError(404,'Transaction not found.');
-    const identified=Boolean(source.payee?.trim()),values=[source.account_id,source.requested_at,transactionId],condition=sameRecipient?(identified?' AND payee=$4':" AND lower(btrim(counterparty))=lower(btrim($4))"):'';
-    if(sameRecipient)values.push(identified?source.payee:source.counterparty);
-    return {transactionId,scope:sameRecipient?'same_recipient':'source_account',...(sameRecipient?{counterparty:source.counterparty,recipientMatch:identified?'recorded_identifier':'recorded_name',limitation:'Recorded identifiers or labels do not independently verify legal identity.'}:{}),payments:(await db.query("SELECT id,description,-amount_cents::bigint AS cents,counterparty,completed_at FROM transactions WHERE account_id=$1 AND amount_cents<0 AND status='completed' AND completed_at<$2 AND id<>$3"+condition+" ORDER BY completed_at DESC,id DESC LIMIT 20",values)).rows.map(t=>({id:t.id,description:t.description,amountCents:Number(t.cents),counterparty:t.counterparty,completedAt:iso(t.completed_at)}))};
+    const recipient=reports.recipientHistory(source,4),values=[source.account_id,source.requested_at,transactionId],condition=sameRecipient?' AND '+recipient.condition:'';
+    if(sameRecipient)values.push(recipient.value);
+    return {transactionId,scope:sameRecipient?'same_recipient':'source_account',...(sameRecipient?{counterparty:source.counterparty,recipientMatch:recipient.kind,limitation:recipient.limitation,...(recipient.kind==='unavailable'?{status:'unavailable'}:{})}:{}),payments:(await db.query("SELECT id,description,-amount_cents::bigint AS cents,counterparty,completed_at FROM transactions WHERE account_id=$1 AND amount_cents<0 AND status='completed' AND completed_at<$2 AND id<>$3"+condition+" ORDER BY completed_at DESC,id DESC LIMIT 20",values)).rows.map(t=>({id:t.id,description:t.description,amountCents:Number(t.cents),counterparty:t.counterparty,completedAt:iso(t.completed_at)}))};
   }
   const handlers={
     get_daily_market_context:async()=>{const context=await marketContext.get();return {...context,items:marketRisk.publicItems(context)};},
