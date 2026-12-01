@@ -576,3 +576,12 @@ pg('Literal record-search labels never redirect a semantic receipt enquiry into 
   assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.deepEqual(result.steps.map(s=>s.tool),['search_transactions']);assert.equal(result.companyDashboard,undefined);assert.equal(result.financeReport,undefined);assert.equal(result.paymentReadiness,undefined);
  }
 });
+
+
+test('Retrieved company names cannot be rewritten to evade numerical prose checks',()=>{
+ const company='October 2026 Trading Pte. Ltd.',options={results:[{tool:'search_transactions',value:{filters:{counterparty:company},transactions:[{counterparty:company}]}}],evidence:[{id:'E1'}],requireCitations:true};
+ for(const changed of ['October \u{10102} Trading Pte. Ltd.','October Trading Pte. Ltd.','October MMXXVI Trading Pte. Ltd.','October replacement Trading Pte. Ltd.'])assert.match(narrativeIssue('The matching payment is to '+changed+' [E1].',null,options),/company name differs/i,changed);
+ assert.equal(narrativeIssue('The matching records for the selected company are shown below [E1].',null,options),null);
+ const other='October Legacy Trading Pte. Ltd.';assert.equal(narrativeIssue('The matching records include '+other+' [E1].',null,{...options,results:[...options.results,{tool:'search_transactions',value:{transactions:[{counterparty:other}]}}]}),null,'Another exact retrieved company label must remain usable');
+ assert.equal(narrativeIssue('These are the matching records [E1].',null,{...options,results:[{tool:'search_transactions',value:{transactions:[{counterparty:'[Ops].* 2026 Trading Ltd.'}]}}]}),null);
+});

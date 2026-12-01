@@ -103,3 +103,16 @@ pg('Vague monthly trends use the configured window before parsing strict dates',
  }
  await assert.rejects(company.assistantDashboard(f.db,user,{},'Show transaction trends from 31/02/2026 to 01/03/2026',{now}),e=>e.status===400);
 });
+
+
+pg('Calendar words inside a selected company name never filter its activity dates or freeze a saved rolling view',async t=>{
+ const now=()=>Date.parse('2026-12-01T04:00:00Z'),f=await fixture(t,{http:false,now}),user=(await actors(f.db)).alex,views=require('../banking/dashboard-views');
+ for(const label of ['May Holdings Pte. Ltd.','First Quarter Shipping Pte. Ltd.','October 2026 Trading Pte. Ltd.']){
+  await receipt(f.db,{label,created:'2026-10-15T04:00:00Z'});await receipt(f.db,{label,created:'2026-11-15T04:00:00Z'});
+  const data=await company.assistantDashboard(f.db,user,{company:label},'Show activity for '+label+'.',{now});
+  assert.equal(data.status,'ready');assert.equal(data.totals.completedCount,2);assert.equal(data.period.from,'2026-09-03');assert.equal(data.period.to,'2026-12-01');assert.deepEqual(data.viewDefinition.period,{kind:'rolling',days:90});
+  const november=await company.assistantDashboard(f.db,user,{company:label},'Show activity for '+label+' during November 2026.',{now});assert.equal(november.period.from,'2026-11-01');assert.equal(november.period.to,'2026-11-30');assert.equal(november.totals.completedCount,1);
+  const saved=await views.save(f.db,user,{definition:data.viewDefinition},{now}),later=await views.detail(f.db,user,saved.view.id,{now:()=>now()+86400000});assert.equal(later.dashboard.period.to,'2026-12-02');assert.equal(later.dashboard.totals.completedCount,2);
+ }
+ const may=await company.assistantDashboard(f.db,user,{company:'May Holdings Pte. Ltd.'},'Show activity for May Holdings Pte. Ltd. in May 2026.',{now});assert.equal(may.period.from,'2026-05-01');assert.equal(may.period.to,'2026-05-31');assert.equal(may.totals.completedCount,0);
+});

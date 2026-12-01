@@ -366,7 +366,7 @@ pg('Assistant corrects an aggregate-only answer and displays every receipt in it
  const agent=createAgents({db:f.db,model}),r=await agent.execute(user,'assistant',{message:'Show my recent transactions'});
  assert.equal(calls,4);assert.equal(r.narrativeWithheld,undefined);assert.ok(r.steps.some(s=>s.tool==='search_transactions'));
  const saved=await agent.detail(user,r.runId),search=saved.steps.find(s=>s.tool==='search_transactions').result;
- assert.equal(search.transactions.length,20);assert.ok(search.total>20);assert.match(search.items[0].detail,/showing 20.*Open Activity/);
+ assert.equal(search.transactions.length,20);assert.ok(search.total>20);assert.match(search.items.find(i=>i.title==='Matching transactions').detail,/showing 20.*Open Activity/);assert.ok(search.items.some(i=>i.title==='Transaction period'&&i.detail.includes('no date filter')));
  assert.deepEqual(r.items,search.items);assert.equal(r.items.filter(i=>i.title?.startsWith('Receipt check')).length,20);
  assert.deepEqual(await financialSnapshot(f.db),before);
 });

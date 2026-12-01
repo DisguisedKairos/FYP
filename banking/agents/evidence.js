@@ -48,9 +48,32 @@ function withoutInputChoiceCounts(text,results){
   const pattern=new RegExp('\\b(?:'+issue.count+(words[issue.count]?'|'+words[issue.count]:'')+')\\s+(?:(?:possible|different|distinct|conflicting|alternative|separate)\\s+){0,3}(?:'+nouns[issue.field]+'|options|choices|alternatives)\\b','gi');
   return text.replace(pattern,(match,offset,source)=>/(?:SGD|USD|EUR|MYR|AUD|GBP|CNY|HKD|JPY|INR|CHF|S\$|\$|[\u00a3\u00a5\u20ac+-]|\bminus|\bnegative)\s*$/i.test(source.slice(0,offset))?match:'[verified input choices]');
 }
+function alteredCompanyLabel(text,results){
+  const labels=new Set(),keys=new Set(['company','counterparty','business','companyName','legalName','legal_name']);
+  const visit=value=>{
+    if(!value||typeof value!=='object'||labels.size>=200)return;
+    for(const [key,item] of Object.entries(value)){
+      if(keys.has(key)&&typeof item==='string'&&item.trim())labels.add(item.normalize('NFKC').trim().replace(/\s+/g,' '));
+      else if(item&&typeof item==='object')visit(item);
+    }
+  };
+  for(const result of results)visit(result.value);
+  const escape=value=>value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/\s+/g,'\\s*');
+  // Remove exact retrieved labels first. Only a changed numeric segment between
+  // distinctive literal name parts can be rejected by this bounded comparison.
+  for(const label of labels)text=text.replace(new RegExp('(?<![\\p{L}\\p{N}_])'+escape(label)+'(?![\\p{L}\\p{N}_])','giu'),match=>' '.repeat(match.length));
+  for(const label of labels){
+    const parts=label.split(/\p{N}+/u);
+    if(parts.length!==2||(parts[0].match(/\p{L}/gu)||[]).length<2||(parts.at(-1).match(/\p{L}/gu)||[]).length<2)continue;
+    const changed=new RegExp('(?<![\\p{L}\\p{N}_])'+parts.map(escape).join('[^.!?;\\r\\n]{0,80}?')+'(?![\\p{L}\\p{N}_])','iu');
+    if(changed.test(text))return true;
+  }
+  return false;
+}
 function narrativeIssue(reply, report, { results = [], evidence = [], requireCitations = false } = {}) {
   reply=reply.normalize('NFKC');
   const plain = reply.replace(/[*_`]/g, '').replace(/[\u2018\u2019]/g, "'");
+  if(alteredCompanyLabel(plain,results))return 'A company name differs from its retrieved record. Do not remove, translate or replace the digits in a name. Say the selected company or the matching records instead of restating that name.';
   const openedViews=results.filter(r=>r.tool==='open_saved_dashboard'&&r.value.view&&r.value.period).map(r=>r.value.view);
   const savedViews=results.filter(r=>r.tool==='save_company_dashboard'&&r.value.saved).map(r=>r.value.view).filter(Boolean);
   const titles=(openedViews.length?openedViews:savedViews.length?savedViews:results.filter(r=>r.tool==='list_saved_dashboards').flatMap(r=>r.value.views||[])).map(view=>view.title).filter(title=>typeof title==='string').map(title=>title.normalize('NFKC').replace(/[*_`]/g,'').replace(/[\u2018\u2019]/g,"'").toLowerCase());
@@ -174,7 +197,10 @@ function relevanceIssue(message, results, intent) {
   // Keep separate instructions outside the label available to every check.
   const {withoutRecordText}=require('../assistant-period');
   message=withoutRecordText(message);
-  for(const result of results)if(result.tool==='search_transactions')message=withoutRecordText(message,{recordText:result.value?.filters?.q});
+  for(const result of results){
+    if(result.tool==='search_transactions')message=withoutRecordText(message,{recordText:result.value?.filters?.q,company:result.value?.filters?.counterparty});
+    if(result.tool==='get_company_activity'&&result.value?.scopeType!=='all')message=withoutRecordText(message,{company:result.value?.query});
+  }
   const tools = new Set(results.map(r => r.tool));
   if(tools.has('get_payment_sources')&&DRAFT_INTENT.test(message)&&require('./response').actionRequested(message,{action:'draft',legacy:true})&&!tools.has('prepare_payment_draft'))return 'Validate this explicit payment-form request with prepare_payment_draft before diagnosing its missing or invalid details. Source-account balances alone do not establish draft validation results.';
   // Semantic interpretation chooses tools; it cannot redefine an explicit

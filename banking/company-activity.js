@@ -19,7 +19,7 @@ function period(params,now){
   if(from>to || to>today || Date.parse(range.end)-Date.parse(range.start)>366*DAY)throw new HttpError(400,'Choose a past or current date range of at most 366 days.');
   return range;
 }
-const {requestedPeriod,normalizeDurations}=require('./assistant-period');
+const {requestedPeriod,normalizeDurations,withoutRecordText}=require('./assistant-period');
 
 function monthlyRows(rows,range){
  const result=[];
@@ -109,6 +109,7 @@ async function assistantDashboard(db,user,{company},message,{now=Date.now,defaul
   if(company!==undefined && (typeof company!=='string' || !normalize(company) || !normalize(message).includes(normalize(company))&&company!==boundCompany)){
     const error=new HttpError(400,'Use a company name from your message.');error.code='ASSISTANT_COMPANY_MISMATCH';throw error;
   }
+  message=withoutRecordText(message,{company});
   // A vague trend window uses the operator's configured preference. Normalize
   // it before the strict date parser so it cannot become an invalid range.
   message=message.replace(/\b(?:past|last)\s+(?:a\s+)?few\s+months\b/gi,'past '+defaultMonths+' months');

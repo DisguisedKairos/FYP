@@ -7,8 +7,8 @@ const {requestedPeriod}=require('../assistant-period');
 const {periodBalances}=require('../account-period-balances');
 const {HttpError}=require('../../models/errors');
 const DAY=86400000;
-function rangeFor(message,now,{recordText}={}){
-  const period=requestedPeriod(message,{now,recordText});
+function rangeFor(message,now,{recordText,company}={}){
+  const period=requestedPeriod(message,{now,recordText,company});
   if(!period.from)return null;
   const range=history.dateRange(new URLSearchParams(period)),today=new Date(now()+8*3600000).toISOString().slice(0,10);
   if(range.to>today||Date.parse(range.end)-Date.parse(range.start)>366*DAY)throw new HttpError(400,'Choose past or current dates spanning at most 366 days. Future balances require a scheduled-payment projection.');
@@ -31,12 +31,12 @@ async function balances(db,user,message,{now=Date.now}={}){
 }
 async function search(db,user,args,message,{now=Date.now}={}){
   await assertActor(db,user);
-  const range=rangeFor(message,now,{recordText:args.q}),filters={...args,...(range?{from:range.from,to:range.to}:{})};
+  const range=rangeFor(message,now,{recordText:args.q,company:args.counterparty}),filters={...args,...(range?{from:range.from,to:range.to}:{})};
   for(const key of ['status','type'])if(filters[key]==='all')delete filters[key];
   const result=await history.list(db,user,new URLSearchParams({...filters,pageSize:'20'}));
   const period=range?{from:range.from,to:range.to,timeZone:'Asia/Singapore',dateBasis:filters.dateBasis==='activity'?'Completed date for settled payments; request date for pending or rejected payments.':'Receipt date'}:null;
   return {total:result.pagination.total,totals:result.totals,period,filters,transactions:result.transactions,
-    items:[...(period?[{title:'Transaction period',detail:period.from+' to '+period.to+' (inclusive, SGT); '+period.dateBasis}]:[]),
+    items:[{title:'Transaction period',detail:period?period.from+' to '+period.to+' (inclusive, SGT); '+period.dateBasis:'All recorded dates; no date filter applied.'},
       ...(filters.externalOnly==='true'?[{title:'Chart receipt scope',detail:'External activity only; own-account transfers and opening funds excluded.'}]:[]),
       ...(filters.status||filters.type?[{title:'Transaction filters',detail:[filters.status&&'Status: '+({completed:'Completed',pending_review:'Awaiting review',rejected:'Rejected'}[filters.status]),filters.type&&'Type: '+({transfer:'Transfers',bill:'Bill payments',incoming:'Money in',outgoing:'Money out'}[filters.type])].filter(Boolean).join('; ')}]:[]),
       {title:'Matching transactions',detail:String(result.pagination.total)+' matching receipts; showing '+result.transactions.length+(result.pagination.total>result.transactions.length?'. Open Activity to view all matching records.':'.')},

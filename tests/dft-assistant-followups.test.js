@@ -536,3 +536,26 @@ pg('Unquoted date-like reference searches keep matches beyond a previous company
   assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(value.period,null);assert.equal(value.filters.counterparty,undefined);assert.deepEqual(value.transactions.map(t=>t.id),[ids[q]]);
  }
 });
+
+
+test('Period-shaped company names remain literal while actual date follow-ups retain their window',()=>{
+ const period=require('../banking/assistant-period'),previous={tool:'get_company_activity',arguments:{company:'Harbour Supplies'},period:{from:'2026-10-01',to:'2026-10-31'}};
+ for(const company of ['May Holdings Pte. Ltd.','First Quarter Shipping Pte. Ltd.','Same Period Logistics Ltd.']){
+  const message='Show activity for '+company+'.',result=response.resolveEnquiry('get_company_activity',{company},message,previous,{now});
+  assert.equal(result.resumed,undefined);assert.equal(result.message,message);assert.deepEqual(period.requestedPeriod(result.message,{now,company}),{});
+  const kept=response.resolveEnquiry('get_company_activity',{company},message+' Keep the same dates.',previous,{now});assert.equal(kept.resumed,true);assert.ok(kept.message.includes(company));assert.deepEqual(period.requestedPeriod(kept.message,{now,company}),previous.period);
+ }
+ assert.deepEqual(period.requestedPeriod('Show activity for May 2026.',{now}),{from:'2026-05-01',to:'2026-05-31'});
+ assert.deepEqual(period.requestedPeriod('Show activity for May\u00a0Holdings Pte. Ltd. during October 2026.',{now,company:'May Holdings Pte. Ltd.'}),previous.period,'Copied company whitespace must not make its month word into a reporting filter');
+});
+
+pg('Fresh exact-company receipt searches keep all dates even when the company name resembles a reporting window',async t=>{
+ const testNow=()=>Date.parse('2026-12-01T04:00:00Z'),f=await fixture(t,{http:false,now:testNow}),user=await actor(f.db),source=(await f.db.query('SELECT id FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0].id,ids={};
+ for(const company of ['May Holdings Pte. Ltd.','Same Period Logistics Ltd.']){ids[company]=[];for(const at of ['2026-10-15T04:00:00Z','2026-11-15T04:00:00Z']){const id=randomUUID();ids[company].push(id);await f.db.query("INSERT INTO transactions(id,account_id,type,description,amount_cents,counterparty,status,reference,created_at,requested_at,completed_at,settlement_seq) VALUES($1,$2,'transfer','Company-name search',-100,$3,'completed','ENTITY-DATES',$4,$4,$4,nextval('settlement_sequence'))",[id,source,company,at]);}}
+ await f.db.query("UPDATE accounts SET balance_cents=balance_cents-400,created_at=LEAST(created_at,'2026-09-01T00:00:00Z'::timestamptz) WHERE id=$1",[source]);
+ let selection={name:'get_finance_report',args:{}};const agents=createAgents({db:f.db,now:testNow,model:planner(()=>selection)}),first=await agents.execute(user,'assistant',{message:'Give me a finance report for October 2026.'});
+ for(const company of Object.keys(ids)){
+  selection={name:'search_transactions',args:{company}};const result=await agents.execute(user,'assistant',{message:'Start a fresh search for transactions with '+company+'.',previousRunId:first.runId}),data=(await agents.detail(user,result.runId)).steps[0].result;
+  assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(data.period,null);assert.equal(data.filters.counterparty,company);assert.deepEqual(new Set(data.transactions.map(t=>t.id)),new Set(ids[company]));assert.ok(data.items.some(i=>i.title==='Transaction period'&&i.detail.includes('no date filter')));
+ }
+});
