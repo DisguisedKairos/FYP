@@ -512,3 +512,27 @@ pg('A fresh literal receipt search includes matches beyond the previous company 
  const result=await agents.execute(user,'assistant',{message:'Start a fresh search across all my transactions containing "the same dates".',previousRunId:first.runId}),data=(await agents.detail(user,result.runId)).steps[0].result;
  assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(data.filters.counterparty,undefined);assert.deepEqual(new Set(data.transactions.map(row=>row.id)),new Set([wanted,earlier]));
 });
+
+
+test('Unquoted references cannot become period follow-ups or historical dates',()=>{
+ const previous={tool:'search_transactions',arguments:{counterparty:'Harbour Supplies'},period:{from:'2026-10-01',to:'2026-10-31'}},period=require('../banking/assistant-period');
+ for(const q of ['same period','original dates','October 2026','Budget [Q4].*'])for(const prefix of ['reference ','reference reads ','description is ','mentioning ','matching ']){
+  const message='Start a fresh search for receipts '+prefix+q+'.',result=response.resolveEnquiry('search_transactions',{q},message,previous,{now});
+  assert.equal(response.retainsPeriod(message,previous,{recordText:q}),false,message);assert.deepEqual(result.args,{q});assert.equal(result.resumed,undefined);assert.equal(result.message,message);assert.deepEqual(period.requestedPeriod(result.message,{now,recordText:q}),{});
+ }
+ const q='October 2026',message='Find receipts with reference '+q+' from 1 to 20 November 2026.';
+ assert.deepEqual(period.requestedPeriod(message,{now,recordText:q}),{from:'2026-11-01',to:'2026-11-20'});
+ const mixed=response.resolveEnquiry('search_transactions',{q:'same period'},'Find receipts with reference same period and keep the same dates.',previous,{now});
+ assert.equal(mixed.args.counterparty,'Harbour Supplies');assert.ok(mixed.message.includes('reference same period'));assert.deepEqual(period.requestedPeriod(mixed.message,{now,recordText:'same period'}),previous.period);
+ assert.deepEqual(period.requestedPeriod('Show receipts for October 2026.',{now,recordText:'October 2026'}),previous.period,'A date outside a record label remains an actual date even if the model mistakenly repeats it as q');
+});
+
+pg('Unquoted date-like reference searches keep matches beyond a previous company and period',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db),account=(await f.db.query('SELECT id FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0].id,ids={};
+ for(const reference of ['October 2026','same period']){ids[reference]=randomUUID();await f.db.query("INSERT INTO transactions(id,account_id,type,description,amount_cents,counterparty,status,reference,created_at,requested_at,completed_at,settlement_seq) VALUES($1,$2,'transfer','Reference search receipt',-100,'Other Company','completed',$3,'2026-11-12T04:00:00Z','2026-11-12T04:00:00Z','2026-11-12T04:00:00Z',nextval('settlement_sequence'))",[ids[reference],account,reference]);}
+ let selection={name:'search_transactions',args:{company:'Harbour Supplies'}};const agents=createAgents({db:f.db,now,model:planner(()=>selection)}),first=await agents.execute(user,'assistant',{message:'Show my transactions with Harbour Supplies for October 2026.'});
+ for(const q of Object.keys(ids)){
+  selection={name:'search_transactions',args:{q}};const result=await agents.execute(user,'assistant',{message:'Start a fresh search across all my receipts with reference '+q+'.',previousRunId:first.runId}),value=(await agents.detail(user,result.runId)).steps[0].result;
+  assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(value.period,null);assert.equal(value.filters.counterparty,undefined);assert.deepEqual(value.transactions.map(t=>t.id),[ids[q]]);
+ }
+});

@@ -52,13 +52,21 @@ function explicitDates(message,year){
   for(const d of dates)if(!d.value)d.value=format(d.year||stated[0]||year,d.month,d.date);
   return dates;
 }
-function withoutRecordText(message){
-  return message.replace(/\b(?:containing|reference|ref|description)(?:[ \t]+is|[ \t]*[:=])?[ \t]*(?:"[^"\r\n]*"|'[^\r\n]*?'(?=\s|[.!?,;:]|$)|\u201c[^\u201d\r\n]*\u201d|\u2018[^\r\n]*?\u2019(?=\s|[.!?,;:]|$))/gi,match=>' '.repeat(match.length));
+function withoutRecordText(message,{recordText}={}){
+  const erase=match=>' '.repeat(match.length);
+  const prefix='\\b(?:containing|matching|mentioning|reference|ref|description|memo)\\b(?:[ \\t]+(?:is|was|reads?|says?|equals?|contains?)|[ \\t]*[:=])?[ \\t]*';
+  const quoted=/(?:"[^"\r\n]*"|'[^\r\n]*?'(?=\s|[.!?,;:]|$)|\u201c[^\u201d\r\n]*\u201d|\u2018[^\r\n]*?\u2019(?=\s|[.!?,;:]|$))/;
+  let text=message.replace(new RegExp(prefix+quoted.source,'gi'),erase);
+  if(typeof recordText==='string'&&recordText.trim()){
+    const term=recordText.trim().replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/\s+/g,'[ \\t]+');
+    text=text.replace(new RegExp(prefix+term+'(?=$|\\s|[.!?,;:])','gi'),erase);
+  }
+  return text;
 }
-function requestedPeriod(message,{now=Date.now}={}){
+function requestedPeriod(message,{now=Date.now,recordText}={}){
   // Literal search terms and record descriptions may themselves contain dates.
   // Reporting dates outside these explicitly labelled strings still apply.
-  message=withoutRecordText(message);
+  message=withoutRecordText(message,{recordText});
   message=expandNamedRanges(normalizeDurations(message));
   // Currency values and ten-digit account numbers are financial identifiers,
   // not shorthand calendar dates or the endpoints of a date range.

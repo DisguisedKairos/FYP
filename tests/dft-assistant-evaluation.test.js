@@ -556,3 +556,23 @@ test('Draft-clearing claims require a successful conversation receipt and do not
  assert.equal(narrativeIssue('An unfinished draft can be cleared by asking the assistant [E1].',null,{evidence,requireCitations:true}),null);
  assert.equal(narrativeIssue('No unfinished draft was cleared [E1].',null,{evidence,requireCitations:true}),null);
 });
+
+
+test('Record search text does not require unrelated charts, reports, funding checks or news advice',()=>{
+ const intent={mode:'banking_evidence',requiresResearch:false,requiredTools:['search_transactions']};
+ for(const q of ['line chart','finance report CSV','can I afford this payment','fraud daily market news','news advice'])for(const quoted of [true,false])for(const mode of [intent,undefined]){
+  const message='Find transactions with reference '+(quoted?'"'+q+'"':q)+'.',results=[{tool:'search_transactions',value:{filters:{q}}}];
+  assert.equal(relevanceIssue(message,results,mode),null,message);
+ }
+ for(const [q,extra] of [['line chart','and show them in a bar graph'],['finance report CSV','and generate a downloadable finance report'],['can I afford this payment','and can I pay SGD 1000 tomorrow']]){
+  const message='Find transactions with reference "'+q+'" '+extra+'.';assert.ok(relevanceIssue(message,[{tool:'search_transactions',value:{filters:{q}}}],intent),message);
+ }
+});
+
+pg('Literal record-search labels never redirect a semantic receipt enquiry into another feature',async t=>{
+ const f=await fixture(t,{http:false}),user=await actor(f.db);
+ for(const q of ['line chart','finance report CSV','can I afford this payment']){
+  const result=await createAgents({db:f.db,model:model(async messages=>messages.some(m=>m.role==='tool')?{content:'The matching records are shown below [E1].',intent:{mode:'banking_evidence',requiresResearch:false,requiredTools:['search_transactions']}}:tool('search_transactions',{q}))}).execute(user,'assistant',{message:'Find receipts with reference '+q+'.'});
+  assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.deepEqual(result.steps.map(s=>s.tool),['search_transactions']);assert.equal(result.companyDashboard,undefined);assert.equal(result.financeReport,undefined);assert.equal(result.paymentReadiness,undefined);
+ }
+});

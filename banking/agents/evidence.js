@@ -170,6 +170,11 @@ function narrativeIssue(reply, report, { results = [], evidence = [], requireCit
   return null;
 }
 function relevanceIssue(message, results, intent) {
+  // A record label is search data, not another requested banking workflow.
+  // Keep separate instructions outside the label available to every check.
+  const {withoutRecordText}=require('../assistant-period');
+  message=withoutRecordText(message);
+  for(const result of results)if(result.tool==='search_transactions')message=withoutRecordText(message,{recordText:result.value?.filters?.q});
   const tools = new Set(results.map(r => r.tool));
   if(tools.has('get_payment_sources')&&DRAFT_INTENT.test(message)&&require('./response').actionRequested(message,{action:'draft',legacy:true})&&!tools.has('prepare_payment_draft'))return 'Validate this explicit payment-form request with prepare_payment_draft before diagnosing its missing or invalid details. Source-account balances alone do not establish draft validation results.';
   // Semantic interpretation chooses tools; it cannot redefine an explicit
