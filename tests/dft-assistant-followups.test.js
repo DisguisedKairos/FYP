@@ -581,3 +581,70 @@ pg('An all-date receipt follow-up preserves earlier months and only adopts a mon
  const context=(await f.db.query('SELECT context_json FROM agent_runs WHERE id=$1',[kept.runId])).rows[0].context_json;assert.equal(context.lastReadEnquiry.period,null);assert.equal(context.pendingDateEnquiry,null);
  selection.args={reusePrevious:true};const dated=await agents.execute(user,'assistant',{message:'Now limit it to November 2026.',previousRunId:kept.runId}),month=(await agents.detail(user,dated.runId)).steps[0].result;assert.equal(month.period.from,'2026-11-01');assert.equal(month.period.to,'2026-11-30');assert.deepEqual(month.transactions.map(t=>t.id),[ids[1]]);
 });
+
+
+pg('Receipt keyword searches include inflections while quoted and reference searches stay literal across follow-ups',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db),source=(await f.db.query('SELECT id FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0].id,ids=[];
+ for(const at of ['2026-10-15T04:00:00Z','2026-11-15T04:00:00Z']){ids.push(randomUUID());await f.db.query("INSERT INTO transactions(id,account_id,type,description,amount_cents,counterparty,status,reference,created_at,requested_at,completed_at,settlement_seq) VALUES($1,$2,'credit','Invoice settlement',100,'Keyword Partner Ltd.','completed','WORD-FORMS',$3,$3,$3,nextval('settlement_sequence'))",[ids.at(-1),source,at]);}
+ const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;
+ let selection={name:'search_transactions',args:{q:'invoices',company:'Keyword Partner Ltd'}};const agents=createAgents({db:f.db,now,model:planner(()=>selection)}),first=await agents.execute(user,'assistant',{message:'Show invoices with Keyword Partner Ltd across all available dates.'});const search=(await agents.detail(user,first.runId)).steps[0].result;
+ assert.equal(first.narrativeWithheld,undefined,first.narrativeIssue);assert.equal(search.total,2);assert.equal(search.filters.textMatch,'words');assert.equal(search.filters.counterparty,'Keyword Partner Ltd.');assert.equal(search.actions[0].filters.counterparty,'Keyword Partner Ltd.');
+ selection.args={reusePrevious:true};const dated=await agents.execute(user,'assistant',{message:'Only November 2026 instead.',previousRunId:first.runId}),month=(await agents.detail(user,dated.runId)).steps[0].result;assert.equal(month.total,1);assert.equal(month.transactions[0].id,ids[1]);assert.equal(month.filters.textMatch,'words');
+ selection.args={reusePrevious:true};const unbounded=await agents.execute(user,'assistant',{message:'Use all recorded dates instead.',previousRunId:dated.runId}),all=(await agents.detail(user,unbounded.runId)).steps[0].result;assert.equal(all.period,null);assert.equal(all.total,2);assert.equal(all.filters.textMatch,'words');
+ selection.args={q:'invoices',textMatch:'literal',company:'Keyword Partner Ltd.'};const exact=await agents.execute(user,'assistant',{message:'Show Keyword Partner Ltd. receipts for the word invoices exactly as entered, without word variations.'}),exactValue=(await agents.detail(user,exact.runId)).steps[0].result;assert.equal(exactValue.total,0);assert.equal(exactValue.filters.textMatch,'literal');
+ for(const message of ['Find receipts containing invoices with Keyword Partner Ltd.','Find receipts with reference invoices for Keyword Partner Ltd.','Find receipts for Keyword Partner Ltd. with "invoices".','Find receipts with description: invoices for Keyword Partner Ltd.']){
+  selection.args={q:'invoices',textMatch:'words',company:'Keyword Partner Ltd.'};const literal=await agents.execute(user,'assistant',{message}),value=(await agents.detail(user,literal.runId)).steps[0].result;assert.equal(value.total,0,message);assert.equal(value.filters.textMatch,'literal',message);
+  selection.args={reusePrevious:true};const next=await agents.execute(user,'assistant',{message:'Now November 2026.',previousRunId:literal.runId}),kept=(await agents.detail(user,next.runId)).steps[0].result;assert.equal(kept.total,0);assert.equal(kept.filters.textMatch,'literal');
+ }
+ assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);
+});
+
+pg('Company choices retain receipt filters and dates without guessing a label or asking for dates again',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db),source=(await f.db.query('SELECT id FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0].id;
+ for(const name of ['Twin Partner Ltd.','Twin Partner Ltd..'])await f.db.query("INSERT INTO transactions(id,account_id,type,description,amount_cents,counterparty,status,reference,created_at,requested_at,completed_at,settlement_seq) VALUES($1,$2,'credit','Invoice settlement',100,$3,'completed','CHOICE','2026-11-15T04:00:00Z','2026-11-15T04:00:00Z','2026-11-15T04:00:00Z',nextval('settlement_sequence'))",[randomUUID(),source,name]);
+ let selection={name:'search_transactions',args:{company:'Twin Partner Ltd',q:'invoices',status:'completed',type:'incoming'}};const agents=createAgents({db:f.db,now,model:provider(async messages=>messages.some(m=>m.role==='tool')?reply('search_transactions',JSON.parse(messages.findLast(m=>m.role==='tool').content).data.needsClarification?'Please choose the full recorded company name shown below [E1].':'The matching records are shown below [E1].'):call(selection.name,selection.args))});
+ const first=await agents.execute(user,'assistant',{message:'Show completed incoming invoices with Twin Partner Ltd for November 2026.'}),choice=(await agents.detail(user,first.runId)).steps[0].result;assert.equal(first.clarification,true);assert.equal(first.narrativeWithheld,undefined,first.narrativeIssue);assert.equal(choice.total,undefined);assert.equal(choice.clarificationType,'company');assert.deepEqual(choice.companies,['Twin Partner Ltd.','Twin Partner Ltd..']);
+ const context=(await f.db.query('SELECT context_json FROM agent_runs WHERE id=$1',[first.runId])).rows[0].context_json;assert.equal(context.pendingDateEnquiry,null);assert.equal(context.lastReadEnquiry.selectionRequired,true);assert.equal(context.lastReadEnquiry.arguments.counterparty,'Twin Partner Ltd');
+ for(const action of choice.actions){assert.equal(action.filters.from,'2026-11-01');assert.equal(action.filters.to,'2026-11-28');assert.equal(action.filters.status,'completed');assert.equal(action.filters.type,'incoming');}
+ selection.args={company:'Twin Partner Ltd.',reusePrevious:true};const selected=await agents.execute(user,'assistant',{message:'Use Twin Partner Ltd.',previousRunId:first.runId}),value=(await agents.detail(user,selected.runId)).steps[0].result;
+ assert.equal(selected.clarification,undefined);assert.equal(selected.narrativeWithheld,undefined,selected.narrativeIssue);assert.equal(value.total,1);assert.equal(value.period.from,'2026-11-01');assert.equal(value.period.to,'2026-11-28');assert.equal(value.filters.q,'invoices');assert.equal(value.filters.textMatch,'words');assert.equal(value.filters.status,'completed');assert.equal(value.filters.type,'incoming');assert.equal(value.transactions[0].counterparty,'Twin Partner Ltd.');
+});
+
+
+test('Explicit all-date searches clear prior dates without broadening quoted terms or unbounded finance reports',()=>{
+ const period=require('../banking/assistant-period'),previous={tool:'search_transactions',arguments:{q:'invoice',textMatch:'words',counterparty:'Harbour Supplies'},period:{from:'2026-10-01',to:'2026-10-31'}};
+ for(const phrase of ['all dates','all available dates','all the recorded dates','all-time','full transaction history','entire history']){
+  const message='Show receipts across '+phrase+'.';assert.deepEqual(period.requestedPeriod(message,{now,allowUnbounded:true}),{unbounded:true});assert.throws(()=>period.requestedPeriod('Generate a finance report for '+phrase+'.',{now}),e=>e.status===400);
+  const resumed=response.resolveEnquiry('search_transactions',{reusePrevious:true},message,previous,{now});assert.equal(resumed.args.counterparty,'Harbour Supplies');assert.deepEqual(period.requestedPeriod(resumed.message,{now,allowUnbounded:true}),{unbounded:true});assert.ok(!resumed.message.includes('2026-10-01'));
+ }
+ assert.deepEqual(period.requestedPeriod('Show all recorded dates in November 2026.',{now,allowUnbounded:true}),{from:'2026-11-01',to:'2026-11-28'});
+ assert.deepEqual(period.requestedPeriod('Find receipts containing "all dates".',{now,recordText:'all dates',allowUnbounded:true}),{});
+ assert.throws(()=>period.requestedPeriod('Show all dates from 31 February 2026 to 1 March 2026.',{now,allowUnbounded:true}),e=>e.status===400);
+});
+
+
+pg('A fresh receipt plan can correct a model-added company full stop once without reusing older dates',async t=>{
+ const f=await fixture(t,{http:false,now}),user=await actor(f.db),source=(await f.db.query('SELECT id FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0].id;
+ await f.db.query("INSERT INTO transactions(id,account_id,type,description,amount_cents,counterparty,status,created_at,requested_at,completed_at,settlement_seq) VALUES($1,$2,'credit','Invoice settlement',100,'Named Partner Ltd.','completed','2026-11-15T04:00:00Z','2026-11-15T04:00:00Z','2026-11-15T04:00:00Z',nextval('settlement_sequence'))",[randomUUID(),source]);
+ let fresh=false,attempts=0,alwaysWrong=false;
+ const agents=createAgents({db:f.db,now,model:provider(async messages=>{
+  if(messages.some(m=>m.role==='tool'))return reply('search_transactions');
+  if(!fresh)return call('search_transactions',{company:'Named Partner Ltd.'});
+  attempts++;return call('search_transactions',{company:attempts===1||alwaysWrong?'Named Partner Ltd.':'Named Partner Ltd',q:'invoices',textMatch:'literal'});
+ })});
+ const first=await agents.execute(user,'assistant',{message:'Show transactions with Named Partner Ltd. for November 2026.'});fresh=true;
+ const result=await agents.execute(user,'assistant',{message:'Start a fresh receipt search for Named Partner Ltd: match invoices exactly as entered.',previousRunId:first.runId}),detail=await agents.detail(user,result.runId),value=detail.steps[0].result;
+ assert.equal(attempts,2);assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(detail.steps.length,1);assert.equal(value.period,null);assert.equal(value.total,0);assert.equal(value.filters.textMatch,'literal');assert.equal(value.filters.counterparty,'Named Partner Ltd.');
+ attempts=0;alwaysWrong=true;await assert.rejects(agents.execute(user,'assistant',{message:'Start a fresh receipt search for Named Partner Ltd: match invoices exactly as entered.',previousRunId:first.runId}),e=>e.status===400&&e.code==='ASSISTANT_COMPANY_MISMATCH');assert.equal(attempts,2,'An invalid repeated plan remains bounded and cannot run the query');
+});
+
+
+test('Negated all-date instructions retain a bound period or ask for one instead of broadening history',()=>{
+ const period=require('../banking/assistant-period'),previous={tool:'search_transactions',arguments:{q:'invoice',textMatch:'words'},period:{from:'2026-10-01',to:'2026-10-31'}};
+ for(const message of ['Do not use all recorded dates; keep the same period.','Never search across all dates.','Avoid full transaction history.','Do not include all-time.']){
+  assert.throws(()=>period.requestedPeriod(message,{now,allowUnbounded:true}),e=>e.code==='ASSISTANT_UNBOUNDED_NEGATED');
+  const resolved=response.resolveEnquiry('search_transactions',{reusePrevious:true},message,previous,{now});assert.deepEqual(period.requestedPeriod(resolved.message,{now,allowUnbounded:true}),previous.period,message);assert.equal(resolved.args.q,'invoice');
+ }
+ assert.deepEqual(period.requestedPeriod('Not all dates, only November 2026.',{now,allowUnbounded:true}),{from:'2026-11-01',to:'2026-11-28'});
+ assert.deepEqual(period.requestedPeriod('Find receipts containing "not all dates".',{now,allowUnbounded:true,recordText:'not all dates'}),{});
+});

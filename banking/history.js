@@ -8,6 +8,7 @@ const LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const ROWS = 'SELECT t.*,a.name AS account_name,a.number AS account_number FROM transactions t JOIN accounts a ON a.id=t.account_id';
 const JOIN = 'FROM transactions t JOIN accounts a ON a.id=t.account_id';
 const DESC = 't.created_at DESC,COALESCE(t.settlement_seq,t.insert_seq) DESC,t.insert_seq DESC';
+const COUNTERPARTY = "btrim(regexp_replace(replace(t.counterparty,chr(160),' '),'[[:space:]]+',' ','g'))";
 const iso = value => new Date(value).toISOString();
 const dateNow = now => new Date((now || Date.now)());
 const publicUser = user => ({ id: String(user.id), name: user.name, email: user.email, role: user.role || 'customer' });
@@ -38,6 +39,17 @@ async function ownedAccount(db, userId, id) {
   if (!row) throw new HttpError(404, 'Savings account not found.');
   return row;
 }
+async function recordedCounterparty(db,userId,name){
+  // Prefer the exact owned label across all dates/accounts. A missing final
+  // full stop can resolve only to one label; never combine similar companies.
+  if(!name.replace(/\.+$/,'').trim())return name;
+  const rows=(await db.query(`SELECT MIN(${COUNTERPARTY}) AS name,lower(${COUNTERPARTY})=lower($2) AS exact
+    ${JOIN} WHERE a.user_id=$1 AND lower(rtrim(${COUNTERPARTY},'.'))=lower(rtrim($2,'.'))
+    GROUP BY lower(${COUNTERPARTY}) ORDER BY exact DESC,lower(${COUNTERPARTY}) LIMIT 2`,[userId,name])).rows;
+  if(rows[0]?.exact||rows.length===1)return rows[0].name;
+  if(rows.length>1){const error=new HttpError(400,'More than one recorded company matches. Choose the full recorded name.');error.code='TRANSACTION_COMPANY_AMBIGUOUS';error.companies=rows.map(row=>row.name);throw error;}
+  return name;
+}
 async function filters(db, userId, params) {
   const values = [String(userId)], conditions = ['a.user_id=$1'];
   const add = value => { values.push(value); return `$${values.length}`; };
@@ -45,14 +57,18 @@ async function filters(db, userId, params) {
   if (selected) { const account = await ownedAccount(db, userId, selected); conditions.push(`t.account_id=${add(account.id)}`); }
   const q = parameter(params, 'q').trim();
   if (q.length > 120) throw new HttpError(400, 'Search text must contain at most 120 characters.');
+  const textMatch=parameter(params,'textMatch');
+  if(textMatch&&!['words','literal'].includes(textMatch))throw new HttpError(400,'Choose a valid text matching mode.');
   if (q) {
     const index = add(`%${q.replace(/[\\%_]/g, character => `\\${character}`)}%`);
     const columns = ['t.description', 't.counterparty', 't.reference', 'a.name', 'a.number', 't.id', 'COALESCE(t.payee,t.counterparty)'];
-    conditions.push(`(${columns.map(column => `${column} ILIKE ${index} ESCAPE '\\'`).join(' OR ')})`);
+    const words=textMatch==='words'?add(q):null;
+    conditions.push(`(${columns.map(column => `${column} ILIKE ${index} ESCAPE '\\'`+(words?` OR to_tsvector('english',COALESCE(${column},'')) @@ plainto_tsquery('english',${words})`:'')).join(' OR ')})`);
   }
-  const counterparty=parameter(params,'counterparty').trim().replace(/\s+/g,' '),externalOnly=parameter(params,'externalOnly'),dateBasis=parameter(params,'dateBasis');
+  let counterparty=parameter(params,'counterparty').trim().replace(/\s+/g,' ');
+  const externalOnly=parameter(params,'externalOnly'),dateBasis=parameter(params,'dateBasis');
   if(counterparty.length>120||/[\x00-\x1f\x7f]/.test(counterparty))throw new HttpError(400,'Choose a valid recorded company name.');
-  if(counterparty)conditions.push(`lower(btrim(regexp_replace(t.counterparty,'[[:space:]]+',' ','g')))=lower(${add(counterparty)})`);
+  if(counterparty){counterparty=await recordedCounterparty(db,userId,counterparty);conditions.push(`lower(${COUNTERPARTY})=lower(${add(counterparty)})`);}
   if(externalOnly&&!['true','false'].includes(externalOnly))throw new HttpError(400,'Choose a valid external-activity scope.');
   if(externalOnly==='true')conditions.push("NOT t.internal AND NOT(t.type='credit' AND (t.reference='DEMO-OPENING' OR lower(btrim(t.description))='opening balance'))");
   if(dateBasis&&dateBasis!=='activity')throw new HttpError(400,'Choose a valid transaction date basis.');
@@ -64,12 +80,12 @@ async function filters(db, userId, params) {
   const when=dateBasis==='activity'?'COALESCE(t.completed_at,t.requested_at)':'t.created_at';
   if (range.start) conditions.push(`${when}>=${add(range.start)}::timestamptz`);
   if (range.end) conditions.push(`${when}<${add(range.end)}::timestamptz`);
-  return { where: conditions.join(' AND '), values };
+  return { where: conditions.join(' AND '), values, counterparty };
 }
 async function snapshot(db, work) { return db.transaction(work, { isolation: 'REPEATABLE READ', readOnly: true }); }
 async function list(db, user, params = new URLSearchParams()) {
   return snapshot(db, async client => {
-    const { where, values } = await filters(client, user.id, params), { page, pageSize } = pagination(params);
+    const { where, values, counterparty } = await filters(client, user.id, params), { page, pageSize } = pagination(params);
     const row = (await client.query(`SELECT count(*) AS total,
       COALESCE(SUM(t.amount_cents) FILTER(WHERE t.status='completed' AND t.amount_cents>0),0) AS income,
       COALESCE(SUM(-t.amount_cents) FILTER(WHERE t.status='completed' AND t.amount_cents<0),0) AS outgoing,
@@ -77,7 +93,7 @@ async function list(db, user, params = new URLSearchParams()) {
       ${JOIN} WHERE ${where}`, values)).rows[0];
     const transactions = (await client.query(`${ROWS} WHERE ${where} ORDER BY ${DESC} LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, pageSize, (page - 1) * pageSize])).rows.map(transactionView);
     const total = cents(row.total), incomeCents = cents(row.income), outgoingCents = cents(row.outgoing);
-    return { transactions, pagination: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) },
+    return { transactions, ...(counterparty?{counterparty}:{}), pagination: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) },
       totals: { incomeCents, outgoingCents, netCents: incomeCents - outgoingCents, completedCount: cents(row.completed), pendingCount: cents(row.pending), rejectedCount: cents(row.rejected) } };
   });
 }

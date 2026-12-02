@@ -117,15 +117,16 @@ const FILTERED_READS=['get_accounts','search_transactions','get_finance_report',
 const PERIOD_REFERENCE=/\b(?:(?:the same|those|these|same|original|selected|shown|existing)\s+(?:dates?|date range|period|range)|(?:the|that)\s+(?:dates|date range|period|range))\b/gi;
 function retainsPeriod(message,previous,{recordText,company}={}){return Boolean((previous?.period||previous?.tool==='search_transactions'&&previous.period===null)&&new RegExp(PERIOD_REFERENCE.source,'i').test(require('../assistant-period').withoutRecordText(message,{recordText,company})));}
 function enquiryFor(tool,value){
- if(!FILTERED_READS.includes(tool)||!value||value.needsClarification||value.status&&value.status!=='ready')return null;
+ const companyChoice=tool==='search_transactions'&&value?.needsClarification&&value.clarificationType==='company';
+ if(!FILTERED_READS.includes(tool)||!value||!companyChoice&&(value.needsClarification||value.status&&value.status!=='ready'))return null;
  const args={};
  if(tool==='get_company_activity'&&value.scopeType!=='all'&&value.company)args.company=value.company;
  if(tool==='search_transactions'){
-  const filters=value.actions?.find(a=>a.page==='activity')?.filters||{};
-  for(const key of ['q','accountId','status','type','counterparty','externalOnly','dateBasis'])if(typeof filters[key]==='string'&&filters[key])args[key]=filters[key];
+  const filters=value.filters||value.actions?.find(a=>a.page==='activity')?.filters||{};
+  for(const key of ['q','accountId','status','type','counterparty','externalOnly','dateBasis','textMatch'])if(typeof filters[key]==='string'&&filters[key])args[key]=filters[key];
  }
  const p=value.period;
- return {tool,arguments:args,...(p?.from&&p?.to?{period:{from:p.from,to:p.to}}:tool==='search_transactions'&&p===null?{period:null}:{})};
+ return {tool,arguments:args,...(companyChoice?{selectionRequired:true}:{}),...(p?.from&&p?.to?{period:{from:p.from,to:p.to}}:tool==='search_transactions'&&p===null?{period:null}:{})};
 }
 function compatibleEnquiry(tool,previous){
  if(!FILTERED_READS.includes(tool)||!FILTERED_READS.includes(previous?.tool))return null;
@@ -168,6 +169,7 @@ function resolveEnquiry(tool,args,message,previous,{now=Date.now}={}){
  const compatible=reusePrevious?compatibleEnquiry(tool,previous):null;
  if(reusePrevious&&!compatible)throw new HttpError(400,'Retrieve a compatible account report, transaction search or company chart before referring to its filters.');
  const resolved={...compatible?.arguments,...current};
+ if(tool==='search_transactions'&&current.q!==undefined&&current.textMatch===undefined)delete resolved.textMatch;
  if(['get_company_activity','search_transactions'].includes(tool)&&current.company===''){
   const old=compatible?.arguments||{};
   if(tool==='search_transactions'){
@@ -177,13 +179,14 @@ function resolveEnquiry(tool,args,message,previous,{now=Date.now}={}){
   delete resolved.company;
  }else if(tool==='search_transactions'&&current.company!==undefined){
   const company=normalized(current.company),old=compatible?.arguments||{};
-  if(!company||!normalized(message).includes(company)&&company!==normalized(old.counterparty||''))throw new HttpError(400,'Use a company name from your message or the previous receipt enquiry.');
+  if(!company||!normalized(message).includes(company)&&company!==normalized(old.counterparty||'')){const error=new HttpError(400,'Use a company name from your message or the previous receipt enquiry.');error.code='ASSISTANT_COMPANY_MISMATCH';throw error;}
   // Company scope and free-text search are independent. Replacing a company
   // removes its redundant name search, while retaining a description/reference.
   if(current.q===undefined&&old.counterparty&&normalized(old.q||'')===normalized(old.counterparty))delete resolved.q;
   resolved.counterparty=current.company.trim().replace(/\s+/g,' ');
   delete resolved.company;
  }
+ if(!resolved.q)delete resolved.textMatch;
  if(!reusePrevious)return {args:resolved,message};
  // These phrases refer to a bound period, not an unfilled date field. Keep
  // every explicit new date intact, including invalid dates needing correction.
@@ -191,8 +194,8 @@ function resolveEnquiry(tool,args,message,previous,{now=Date.now}={}){
   const instructions=require('../assistant-period').withoutRecordText(message,{recordText:resolved.q,company:resolved.company||resolved.counterparty});
   message=message.replace(PERIOD_REFERENCE,(match,offset)=>instructions.slice(offset,offset+match.length)===match?(compatible.period?'the reporting window':'the unchanged search scope'):match);
  }
- let period;try{period=require('../assistant-period').requestedPeriod(message,{now,recordText:resolved.q,company:resolved.company||resolved.counterparty});}catch{return {args:resolved,message,boundCompany:previous.arguments?.company,resumed:true};}
- const readMessage=!period.from&&compatible.period?message+'\nFor the period '+compatible.period.from+' to '+compatible.period.to:message;
+ let period;try{period=require('../assistant-period').requestedPeriod(message,{now,recordText:resolved.q,company:resolved.company||resolved.counterparty,allowUnbounded:tool==='search_transactions'});}catch(error){return {args:resolved,message:error.code==='ASSISTANT_UNBOUNDED_NEGATED'&&compatible.period?message+'\nFor the period '+compatible.period.from+' to '+compatible.period.to:message,boundCompany:previous.arguments?.company,resumed:true};}
+ const readMessage=!period.from&&!period.unbounded&&compatible.period?message+'\nFor the period '+compatible.period.from+' to '+compatible.period.to:message;
  return {args:resolved,message:readMessage,boundCompany:previous.arguments?.company,resumed:true};
 }
 module.exports={INSTRUCTIONS:INSTRUCTIONS+' '+SCOPE_INSTRUCTIONS+' '+CHART_LABEL_INSTRUCTIONS,format,narrativeFormat,parse,parseNarrative,issue,readContext,toolEvidence,actionRequested,savedOptions,enquiryFor,resolveEnquiry,compatibleEnquiry,retainsPeriod,requestedSavedDashboard,FILTERED_READS};

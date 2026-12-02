@@ -175,3 +175,19 @@ pgTest('The old assistant page redirects to the dashboard popup rather than serv
  assert.equal(response.status,302);assert.equal(response.headers.get('location'),'/dashboard?chat=open');
  const dashboard=await fetch(f.baseUrl+'/dashboard?chat=open');assert.equal(dashboard.status,200);assert.match(await dashboard.text(),/id="assistant-root"/);
 });
+
+
+pgTest('Receipt name resolution prefers exact owned labels across dates and CSV retains word-form search scope',async t=>{
+ const f=await fixture(t),client=f.client();await client.login();const own=(await client.dashboard()).accounts[0],other=(await f.db.query("SELECT a.id FROM accounts a JOIN users u ON u.id=a.user_id WHERE u.email='jamie@greenlink.demo' ORDER BY a.id LIMIT 1")).rows[0].id;
+ const entries=[['Exact Partner Ltd','2026-10-15T04:00:00Z',own.id],['Exact Partner Ltd.','2026-11-15T04:00:00Z',own.id],['Unique Partner Ltd.','2026-11-15T04:00:00Z',own.id],['Unique Partner Ltd..','2026-11-15T04:00:00Z',other],['','2026-11-15T04:00:00Z',own.id]];const ids=[];
+ for(const [company,at,account] of entries){ids.push(randomUUID());await f.db.query("INSERT INTO transactions(id,account_id,type,description,amount_cents,counterparty,status,reference,created_at,requested_at,completed_at,settlement_seq) VALUES($1,$2,'credit','Invoice settlement',100,$3,'completed','OWNED-TEXT',$4,$4,$4,nextval('settlement_sequence'))",[ids.at(-1),account,company,at]);}
+ const query={from:'2026-11-01',to:'2026-11-30',q:'invoices',textMatch:'words',status:'completed',type:'incoming'};
+ for(const counterparty of ['.','...'])assert.equal((await client.history({...query,counterparty})).pagination.total,0,'A punctuation-only name must never resolve to an unnamed receipt');
+ const exact=await client.history({...query,counterparty:'Exact Partner Ltd'});assert.equal(exact.pagination.total,0,'An exact label outside the period must not fall back to a different dotted label');
+ const dotted=await client.history({...query,counterparty:'Exact Partner Ltd.'});assert.deepEqual(dotted.transactions.map(r=>r.id),[ids[1]]);
+ const unique=await client.history({...query,counterparty:'Unique Partner Ltd'});assert.equal(unique.counterparty,'Unique Partner Ltd.');assert.deepEqual(unique.transactions.map(r=>r.id),[ids[2]],'A foreign owner label cannot create ambiguity or leak into results');
+ const params=new URLSearchParams({...query,counterparty:'Unique Partner Ltd'}),csv=await client.request('/api/transactions/export?'+params,{responseType:'text'});assert.equal(csv.status,200);assert.match(csv.data,new RegExp(ids[2]));for(const id of [ids[0],ids[1],ids[3],ids[4]])assert.ok(!csv.data.includes(id));
+ assert.equal((await client.history({...query,textMatch:'literal',counterparty:'Unique Partner Ltd'})).pagination.total,0);assert.equal((await client.history({...query,textMatch:'',counterparty:'Unique Partner Ltd'})).pagination.total,0,'Ordinary Activity keeps its literal search default');
+ for(const suffix of ['textMatch=unknown','textMatch=words&textMatch=literal'])assert.equal((await client.request('/api/transactions?'+suffix)).status,400);
+ assert.equal((await client.history({...query,q:"x' OR 1=1 --",counterparty:'Unique Partner Ltd'})).pagination.total,0);
+});

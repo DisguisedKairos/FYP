@@ -13,7 +13,7 @@ export function cancelHistoryReads() {
 function validUser(id) { return state.user && !state.signingOut && sameId(state.user.id,id); }
 export function historyQuery({ filters = state.filters, page = state.historyPage, paginated = true } = {}) {
   const params = new URLSearchParams();
-  for (const [field, param] of [['search','q'],['account','accountId'],['type','type'],['status','status'],['from','from'],['to','to'],['counterparty','counterparty'],['externalOnly','externalOnly'],['dateBasis','dateBasis']]) {
+  for (const [field, param] of [['search','q'],['account','accountId'],['type','type'],['status','status'],['from','from'],['to','to'],['counterparty','counterparty'],['externalOnly','externalOnly'],['dateBasis','dateBasis'],['textMatch','textMatch']]) {
     if (filters[field]) params.set(param,String(filters[field]).trim());
   }
   if (paginated) { params.set('page',String(page)); params.set('pageSize',String(state.pageSize)); }
@@ -57,6 +57,11 @@ export async function loadHistory() {
 }
 export function updateHistoryFilters(form,{debounce = false} = {}) {
   const filters = Object.fromEntries(new FormData(form));
+  if(filters.search!==state.filters.search){
+    delete filters.textMatch;
+    form.querySelector('[name="textMatch"]')?.remove();
+    document.querySelector('[data-history-word-forms]')?.remove();
+  }
   if (Object.entries(filters).every(([key,value]) => state.filters[key] === value)) {
     if (historyTimer && !debounce) { clearTimeout(historyTimer); historyTimer = null; loadHistory(); }
     return;

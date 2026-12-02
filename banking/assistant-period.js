@@ -65,10 +65,18 @@ function withoutRecordText(message,{recordText,company}={}){
   if(typeof company==='string'&&company.trim())text=text.replace(new RegExp('(?<![\\p{L}\\p{N}_])'+patternFor(company)+'(?![\\p{L}\\p{N}_])','giu'),erase);
   return text;
 }
-function requestedPeriod(message,{now=Date.now,recordText,company}={}){
+function requestedPeriod(message,{now=Date.now,recordText,company,allowUnbounded=false}={}){
   // Literal search terms and record descriptions may themselves contain dates.
   // Reporting dates outside these explicitly labelled strings still apply.
   message=withoutRecordText(message,{recordText,company});
+  const unbounded=/\b(?:all(?:\s+(?:the|recorded|available))*\s+dates|all[ -]time|(?:full|entire)(?:\s+transaction)?\s+history)\b/gi;
+  let allDates=false,negatedAllDates=false;
+  message=message.replace(unbounded,(match,offset)=>{
+    const prefix=message.slice(Math.max(0,offset-100),offset);
+    if(/\b(?:not|never|avoid|without|excluding|don['\u2019]t)(?:\s+(?:use|using|show|include|search|across|over|the|my|return))*\s*$/i.test(prefix))negatedAllDates=true;
+    else allDates=true;
+    return ' '.repeat(match.length);
+  });
   message=expandNamedRanges(normalizeDurations(message));
   // Currency values and ten-digit account numbers are financial identifiers,
   // not shorthand calendar dates or the endpoints of a date range.
@@ -169,8 +177,10 @@ function requestedPeriod(message,{now=Date.now,recordText,company}={}){
     dateRange(new URLSearchParams({from,to}));return {from,to};
   }
   if(/\btoday\b/i.test(message))return {from:today,to:today};
+  if(negatedAllDates){const error=fail();error.code='ASSISTANT_UNBOUNDED_NEGATED';throw error;}
+  if(allDates&&!allowUnbounded)throw new HttpError(400,'Choose a past or current reporting period of at most 366 days. An all-date report is not available.');
   if(/\b(?:dates?|yesterday|tomorrow|weeks?|years?|quarters?|hours?)\b|\b(?:last|past|this|previous|current|next)\s+(?:\w+\s+)?(?:days?|months?)\b|\b(?:since|until|before|after)\s+(?:\d|today|a date|date)\b/i.test(message))throw fail();
-  return {};
+  return allDates?{unbounded:true}:{};
 }
 function isDateReply(message){
   message=normalizeDurations(message);

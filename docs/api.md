@@ -21,7 +21,7 @@ The browser uses same-origin `/api`. `GET /api/session` establishes/loads the op
 | PATCH/DELETE | `/api/accounts/:id` | Rename `{name}` / safe zero-balance closure |
 | POST | `/api/transfers` | Authorized transfer |
 | POST | `/api/payments` | Authorized bill |
-| GET | `/api/transactions` | Owned filtered/paginated history; `q`, `accountId`, `type` (`transfer`, `bill`, `incoming`, `outgoing`), `status` (`completed`, `pending_review`, `rejected`), `from`, `to`, `page`, `pageSize` |
+| GET | `/api/transactions` | Owned filtered/paginated history; `q`, `textMatch` (`literal`, `words`), `counterparty`, `externalOnly` (`true`, `false`), `dateBasis` (`activity`), `accountId`, `type` (`transfer`, `bill`, `incoming`, `outgoing`), `status` (`completed`, `pending_review`, `rejected`), `from`, `to`, `page`, `pageSize` |
 | GET | `/api/transactions/:id` | Owned transaction receipt |
 | GET | `/api/transactions/export` | Filtered CSV |
 | GET | `/api/statements` | Reconciled statement; required `accountId`, optional `from`,`to` |
@@ -43,6 +43,8 @@ The browser uses same-origin `/api`. `GET /api/session` establishes/loads the op
 | POST | `/api/fraud/cases/:id/review` | Claim `{action:"claim",version}` or resolve `{action:"close",version,outcome,reason,authorizationPassword}` |
 | GET | `/api/fraud/reviews` | Admin review queue |
 | POST | `/api/fraud/reviews/:id` | Independent admin `{decision,reason,authorizationPassword}` |
+
+History and CSV use the same filters. Text matching defaults to literal substrings; `textMatch=words` also includes English word forms, such as invoices matching Invoice settlement. The assistant retains literal matching for quoted text, labelled references and requests to match text exactly. Company matching prefers the exact owned recorded label across all dates; a missing final full stop resolves only to a unique label. Ambiguous labels return 400 through the history API and a company choice in chat, without merging their records or discarding the requested period.
 
 ## Private banking agents (2.7.0)
 

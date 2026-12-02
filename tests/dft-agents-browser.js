@@ -468,3 +468,20 @@ test('Banking insights is absent for customers and staff while the chatbot and a
   assert.deepEqual(page.errors,[]);
  }
 });
+
+
+test('Assistant word-form searches retain matches in Activity and editing search returns to literal matching',async t=>{
+ const agentModel={mode:'openai',model:'controlled-openai',inspect:async()=>({available:true}),chat:async messages=>messages.some(m=>m.role==='tool')?{content:'The matching receipt records are shown below [E1].'}:{tool_calls:[{function:{name:'search_transactions',arguments:{q:'invoices',company:'Word Form Partner Ltd'}}}]}};
+ const {f,page}=await open(t,1280,'jamie@greenlink.demo',{agentModel}),account=(await f.db.query("SELECT a.id FROM accounts a JOIN users u ON u.id=a.user_id WHERE u.email='jamie@greenlink.demo' ORDER BY a.id LIMIT 1")).rows[0];
+ for(const description of ['Invoice settlement','Invoices register'])await f.db.query("INSERT INTO transactions(id,account_id,type,description,amount_cents,counterparty,status,created_at,requested_at,completed_at,settlement_seq) VALUES($1,$2,'credit',$3,100,'Word Form Partner Ltd.','completed',now(),now(),now(),nextval('settlement_sequence'))",[randomUUID(),account.id,description]);
+ await visit(page,f.baseUrl,'/assistant');await page.fill('#assistant-message','Show invoices with Word Form Partner Ltd.');await page.click('#assistant-form button[type=submit]');await page.waitFor('!!document.querySelector(".from-assistant [data-assistant-action]") && document.querySelector("#assistant-form").getAttribute("aria-busy")==="false"');
+ assert.match(await page.evaluate('document.querySelector(".from-assistant").textContent'),/2 matching receipts/);
+ await page.click('.from-assistant [data-assistant-action]');await page.waitFor('location.pathname==="/activity" && document.querySelectorAll("#history-results tbody tr").length===2');
+ assert.equal(await page.evaluate('!!document.querySelector("[data-history-word-forms]")'),true);
+ const query=()=>page.evaluate("import('/js/history.js').then(m=>Object.fromEntries(m.historyQuery({paginated:false})))");assert.equal((await query()).textMatch,'words');assert.equal((await query()).counterparty,'Word Form Partner Ltd.');
+ await page.evaluate('(()=>{const el=document.querySelector("#transaction-status");el.value="completed";el.dispatchEvent(new Event("change",{bubbles:true}));})()');await page.waitFor('document.querySelector("#history-results").getAttribute("aria-busy")==="false" && document.querySelectorAll("#history-results tbody tr").length===2');assert.equal((await query()).textMatch,'words');
+ await page.fill('#transaction-search','invoices register');await page.waitFor('document.querySelector("#history-results").getAttribute("aria-busy")==="false" && document.querySelectorAll("#history-results tbody tr").length===1');
+ assert.equal(await page.evaluate('!!document.querySelector("[data-history-word-forms],[name=textMatch]")'),false);assert.equal((await query()).textMatch,undefined);
+ await page.fill('#transaction-search','invoices');await page.waitFor('document.querySelector("#history-results").getAttribute("aria-busy")==="false" && document.querySelectorAll("#history-results tbody tr").length===1');assert.match(await page.evaluate('document.querySelector("#history-results").textContent'),/Invoices register/);
+ await page.evaluate('(()=>{const el=document.querySelector("#transaction-type");el.value="incoming";el.dispatchEvent(new Event("change",{bubbles:true}));})()');await page.waitFor('document.querySelector("#history-results").getAttribute("aria-busy")==="false" && document.querySelectorAll("#history-results tbody tr").length===1');assert.equal((await query()).textMatch,undefined);assert.deepEqual(page.errors,[]);
+});

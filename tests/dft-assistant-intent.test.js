@@ -615,10 +615,10 @@ pg('An earlier chart read cannot replace the latest receipt-search context',asyn
  })});
  const first=await agents.execute(user,'assistant',{message:'Find my transactions with Harbour Supplies in November 2026.'});
  assert.ok(first.companyDashboard);const saved=(await f.db.query('SELECT context_json FROM agent_runs WHERE id=$1',[first.runId])).rows[0].context_json;
- assert.equal(saved.lastReadEnquiry.tool,'search_transactions');assert.deepEqual(saved.lastReadEnquiry.arguments,{q:'Harbour Supplies',accountId:account});
+ assert.equal(saved.lastReadEnquiry.tool,'search_transactions');assert.deepEqual(saved.lastReadEnquiry.arguments,{q:'Harbour Supplies',accountId:account,textMatch:'words'});
  followup=true;const next=await agents.execute(user,'assistant',{message:'What about October 2026 for the same company?',previousRunId:first.runId});
  const filters=next.actions.find(a=>a.page==='activity').filters;
- assert.equal(filters.q,'Harbour Supplies');assert.equal(filters.accountId,account);assert.equal(filters.from,'2026-10-01');assert.equal(filters.to,'2026-10-31');
+ assert.equal(filters.q,'Harbour Supplies');assert.equal(filters.accountId,account);assert.equal(filters.textMatch,'words');assert.equal(filters.from,'2026-10-01');assert.equal(filters.to,'2026-10-31');
  assert.equal(next.narrativeWithheld,undefined,next.narrativeIssue);
 });
 
