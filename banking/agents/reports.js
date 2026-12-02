@@ -5,6 +5,7 @@ const { readPolicy, evaluateRules, validateInput, sameBinding } = require('../ri
 const { nextOccurrence } = require('../workflows');
 const { validProvenance } = require('../ai-provider');
 const {projectionWarnings}=require('./funds');
+const businesses=require('../business');
 const DAY = 86400000;
 const iso = value => new Date(value).toISOString();
 const amount = value => {
@@ -106,8 +107,9 @@ async function fundingCoverage(db,user,{now=Date.now,snapshotClient=null}={}){
 async function balances(db,user,{now=Date.now}={}){
   return db.transaction(async client=>{
     await assertActor(client,user);
+    const business=await businesses.own(client,user);
     const accounts=(await client.query("SELECT id::text,name,number,balance_cents::text FROM accounts WHERE user_id=$1 AND status='active' ORDER BY id",[user.id])).rows.map(row=>({id:row.id,name:row.name,number:row.number,balanceCents:amount(row.balance_cents)}));
-    return {accounts,fundingCheck:await fundingCoverage(db,user,{now,snapshotClient:client})};
+    return {business:business?{legalName:business.legalName}:null,accounts,fundingCheck:await fundingCoverage(db,user,{now,snapshotClient:client})};
   },{isolation:'REPEATABLE READ',readOnly:true});
 }
 

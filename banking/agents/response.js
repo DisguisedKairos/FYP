@@ -2,7 +2,7 @@
 
 const {HttpError}=require('../../models/errors');
 const MODES=['banking_evidence','general_banking','clarification','outside_scope'];
-const SCOPE_INSTRUCTIONS='Stay within wholesale banking, the app, business financial activity, company risk and relevant industry or market context. Judge the purpose of the request, not isolated words. Clarification is only for missing information needed by a supported banking or business task. An unrelated personal request remains outside_scope even when it lacks details; do not ask its preferences, collect details or offer to perform it. Business-sector relevance alone does not make a personal request a banking task. Requests explaining how a sector affects the business, its payments or its risks remain supported. For mixed requests, handle the supported banking part and briefly decline the unrelated part. Never use general_banking to answer unrelated questions. A request for another business\'s registered banking profile or private account activity must be declined without retrieving a default owned profile as a substitute. Public company research and the signed-in business\'s own recorded counterparty exposure are separate supported tasks; neither grants access to another customer\'s private data.';
+const SCOPE_INSTRUCTIONS='Stay within wholesale banking, the app, business financial activity, company risk and relevant industry or market context. Judge the purpose of the request, not isolated words. Clarification is only for missing information needed by a supported banking or business task. An unrelated personal request remains outside_scope even when it lacks details; do not ask its preferences, collect details or offer to perform it. Business-sector relevance alone does not make a personal request a banking task. Requests explaining how a sector affects the business, its payments or its risks remain supported. For mixed requests, handle the supported banking part and briefly decline the unrelated part. Never use general_banking to answer unrelated questions. A request for another business\'s registered banking profile or private account activity must be declined without retrieving a default owned profile as a substitute. Public company research and the signed-in business\'s own recorded counterparty exposure are separate supported tasks; neither grants access to another customer\'s private data. When a named business could be the signed-in business in an owned-account balance or finance-report enquiry, establish that identity from get_business_profile or the business field of its owned balance or finance report. For owned balances use get_accounts or get_finance_report. get_company_activity describes transactions with counterparties and does not look up business bank balances. Absence from counterparty receipts does not mean the registered business has no account. Clearly external private-bank-data requests remain outside the permitted scope.';
 const PUBLIC_TOOLS=['get_banking_context','get_market_insights','research_public_company','scan_counterparty_news','get_daily_market_context'];
 const GENERAL_TOOLS=[...PUBLIC_TOOLS,'get_application_help'];
 // Tool names alone resume unfiltered reads. Filtered reads use separately
@@ -115,7 +115,7 @@ function savedOptions(message,args,defaults){
 }
 const FILTERED_READS=['get_accounts','search_transactions','get_finance_report','get_company_activity'];
 const PERIOD_REFERENCE=/\b(?:(?:the same|those|these|same|original|selected|shown|existing)\s+(?:dates?|date range|period|range)|(?:the|that)\s+(?:dates|date range|period|range))\b/gi;
-function retainsPeriod(message,previous,{recordText,company}={}){return Boolean(previous?.period&&new RegExp(PERIOD_REFERENCE.source,'i').test(require('../assistant-period').withoutRecordText(message,{recordText,company})));}
+function retainsPeriod(message,previous,{recordText,company}={}){return Boolean((previous?.period||previous?.tool==='search_transactions'&&previous.period===null)&&new RegExp(PERIOD_REFERENCE.source,'i').test(require('../assistant-period').withoutRecordText(message,{recordText,company})));}
 function enquiryFor(tool,value){
  if(!FILTERED_READS.includes(tool)||!value||value.needsClarification||value.status&&value.status!=='ready')return null;
  const args={};
@@ -125,7 +125,7 @@ function enquiryFor(tool,value){
   for(const key of ['q','accountId','status','type','counterparty','externalOnly','dateBasis'])if(typeof filters[key]==='string'&&filters[key])args[key]=filters[key];
  }
  const p=value.period;
- return {tool,arguments:args,...(p?.from&&p?.to?{period:{from:p.from,to:p.to}}:{})};
+ return {tool,arguments:args,...(p?.from&&p?.to?{period:{from:p.from,to:p.to}}:tool==='search_transactions'&&p===null?{period:null}:{})};
 }
 function compatibleEnquiry(tool,previous){
  if(!FILTERED_READS.includes(tool)||!FILTERED_READS.includes(previous?.tool))return null;
@@ -187,9 +187,9 @@ function resolveEnquiry(tool,args,message,previous,{now=Date.now}={}){
  if(!reusePrevious)return {args:resolved,message};
  // These phrases refer to a bound period, not an unfilled date field. Keep
  // every explicit new date intact, including invalid dates needing correction.
- if(compatible.period){
+ if(compatible.period||compatible.tool==='search_transactions'&&compatible.period===null){
   const instructions=require('../assistant-period').withoutRecordText(message,{recordText:resolved.q,company:resolved.company||resolved.counterparty});
-  message=message.replace(PERIOD_REFERENCE,(match,offset)=>instructions.slice(offset,offset+match.length)===match?'the reporting window':match);
+  message=message.replace(PERIOD_REFERENCE,(match,offset)=>instructions.slice(offset,offset+match.length)===match?(compatible.period?'the reporting window':'the unchanged search scope'):match);
  }
  let period;try{period=require('../assistant-period').requestedPeriod(message,{now,recordText:resolved.q,company:resolved.company||resolved.counterparty});}catch{return {args:resolved,message,boundCompany:previous.arguments?.company,resumed:true};}
  const readMessage=!period.from&&compatible.period?message+'\nFor the period '+compatible.period.from+' to '+compatible.period.to:message;

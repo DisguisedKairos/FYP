@@ -559,3 +559,25 @@ pg('Fresh exact-company receipt searches keep all dates even when the company na
   assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(data.period,null);assert.equal(data.filters.counterparty,company);assert.deepEqual(new Set(data.transactions.map(t=>t.id)),new Set(ids[company]));assert.ok(data.items.some(i=>i.title==='Transaction period'&&i.detail.includes('no date filter')));
  }
 });
+
+
+test('An explicit all-date receipt enquiry retains its unbounded scope for same-date follow-ups',()=>{
+ const prior=response.enquiryFor('search_transactions',{period:null,actions:[{page:'activity',filters:{counterparty:'Unbounded Partner Ltd.',status:'completed',type:'outgoing'}}]});assert.equal(prior.period,null);
+ for(const args of [{q:'invoice'},{q:'invoice',reusePrevious:true}]){
+  const kept=response.resolveEnquiry('search_transactions',args,'Only invoice receipts, keeping the same dates.',prior,{now});assert.equal(kept.resumed,true);assert.equal(kept.args.counterparty,'Unbounded Partner Ltd.');assert.equal(kept.args.status,'completed');assert.equal(kept.args.type,'outgoing');assert.deepEqual(require('../banking/assistant-period').requestedPeriod(kept.message,{now}),{});
+ }
+ const changed=response.resolveEnquiry('search_transactions',{reusePrevious:true},'Use November 2026 instead.',prior,{now});assert.deepEqual(require('../banking/assistant-period').requestedPeriod(changed.message,{now}),{from:'2026-11-01',to:'2026-11-28'});
+ assert.equal(response.retainsPeriod('Keep the same dates.',{tool:'search_transactions',arguments:{}}),false,'Unknown old context cannot be promoted to a verified all-date enquiry');
+ assert.equal(response.retainsPeriod('Find receipts with reference "same dates".',prior),false);
+});
+
+pg('An all-date receipt follow-up preserves earlier months and only adopts a month when explicitly requested',async t=>{
+ const testNow=()=>Date.parse('2026-12-01T04:00:00Z'),f=await fixture(t,{http:false,now:testNow}),user=await actor(f.db),source=(await f.db.query('SELECT id FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0].id,ids=[];
+ for(const at of ['2026-06-15T04:00:00Z','2026-11-15T04:00:00Z']){ids.push(randomUUID());await f.db.query("INSERT INTO transactions(id,account_id,type,description,amount_cents,counterparty,status,reference,created_at,requested_at,completed_at,settlement_seq) VALUES($1,$2,'transfer','Invoice settlement',-100,'Unbounded Partner Ltd.','completed','UNBOUNDED',$3,$3,$3,nextval('settlement_sequence'))",[ids.at(-1),source,at]);}
+ await f.db.query("UPDATE accounts SET balance_cents=balance_cents-200,created_at=LEAST(created_at,'2026-05-01T00:00:00Z'::timestamptz) WHERE id=$1",[source]);
+ let selection={name:'search_transactions',args:{company:'Unbounded Partner Ltd.'}};const agents=createAgents({db:f.db,now:testNow,model:planner(()=>selection)}),first=await agents.execute(user,'assistant',{message:'Find all my transactions with Unbounded Partner Ltd.'});
+ selection.args={q:'invoice'};const kept=await agents.execute(user,'assistant',{message:'Only invoice receipts, keeping the same dates.',previousRunId:first.runId}),search=(await agents.detail(user,kept.runId)).steps[0].result;
+ assert.equal(kept.narrativeWithheld,undefined,kept.narrativeIssue);assert.equal(kept.clarification,undefined);assert.equal(search.period,null);assert.equal(search.filters.counterparty,'Unbounded Partner Ltd.');assert.deepEqual(new Set(search.transactions.map(row=>row.id)),new Set(ids));
+ const context=(await f.db.query('SELECT context_json FROM agent_runs WHERE id=$1',[kept.runId])).rows[0].context_json;assert.equal(context.lastReadEnquiry.period,null);assert.equal(context.pendingDateEnquiry,null);
+ selection.args={reusePrevious:true};const dated=await agents.execute(user,'assistant',{message:'Now limit it to November 2026.',previousRunId:kept.runId}),month=(await agents.detail(user,dated.runId)).steps[0].result;assert.equal(month.period.from,'2026-11-01');assert.equal(month.period.to,'2026-11-30');assert.deepEqual(month.transactions.map(t=>t.id),[ids[1]]);
+});

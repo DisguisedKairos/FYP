@@ -347,3 +347,24 @@ pg('A payment committed during report generation cannot mix new ledger entries w
   assert.equal(during.totals.balanceCents,before.totals.balanceCents);assert.equal(during.totals.incomeCents,before.totals.incomeCents);assert.equal(during.transactions.length,before.transactions.length);
   assert.equal(after.totals.balanceCents,before.totals.balanceCents+1);assert.equal(after.totals.incomeCents,before.totals.incomeCents+1);assert.equal(after.transactions.length,before.transactions.length+1);
 });
+
+
+pg('Owned business names containing calendar words do not override finance and historical balance dates or downloads',async t=>{
+ const testNow=()=>Date.parse('2026-12-01T04:00:00Z'),f=await fixture(t,{now:testNow}),user=(await f.db.query("SELECT * FROM users WHERE email='jamie@greenlink.demo'")).rows[0];await f.db.query("UPDATE businesses SET legal_name='May Holdings Pte. Ltd.' WHERE primary_user_id=$1",[user.id]);
+ const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,expected=await finance.create(f.db,user,new URLSearchParams({from:'2026-11-01',to:'2026-11-30'}),{now:testNow});let selected='get_finance_report';
+ const model={mode:'openai',inspect:async()=>({available:true}),chat:async messages=>messages.some(m=>m.role==='tool')?{content:'The requested account report is shown below [E1].',intent:{mode:'banking_evidence',requiresResearch:false,requiredTools:[selected]}}:{tool_calls:[{function:{name:selected,arguments:{}}}]}};
+ const agents=createAgents({db:f.db,now:testNow,model}),result=await agents.execute(user,'assistant',{message:'Generate a finance report for May Holdings Pte. Ltd. for November 2026.'});assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.deepEqual(result.financeReport.period,expected.period);
+ const report=(await agents.detail(user,result.runId)).steps[0].result;assert.deepEqual(report.totals,expected.totals);assert.deepEqual(report.accounts,expected.accounts);
+ selected='get_accounts';const balances=await agents.execute(user,'assistant',{message:'Show opening and closing balances for May Holdings Pte. Ltd. for November 2026.'}),historical=(await agents.detail(user,balances.runId)).steps[0].result;assert.equal(historical.period.from,'2026-11-01');assert.equal(historical.period.to,'2026-11-30');assert.equal(historical.accounts[0].closingBalanceCents,expected.accounts[0].closingBalanceCents);
+ const current=await agents.execute(user,'assistant',{message:'Show the balance for May Holdings Pte. Ltd.'}),currentValue=(await agents.detail(user,current.runId)).steps[0].result;assert.equal(currentValue.period,undefined);assert.equal(currentValue.business.legalName,'May Holdings Pte. Ltd.');assert.equal(currentValue.accounts[0].balanceCents,expected.accounts[0].balanceCents);
+ const client=f.client();await client.login('jamie@greenlink.demo');const dates=new URLSearchParams({from:result.financeReport.period.from,to:result.financeReport.period.to});
+ for(const format of ['csv','pdf']){const download=await client.request('/api/reports/finance?'+dates+'&format='+format,{responseType:'text'});assert.equal(download.status,200);assert.match(download.headers.get('content-disposition'),/2026-11-01-to-2026-11-30/);if(format==='csv'){assert.ok(download.data.includes('"Period from (SGT)","2026-11-01"'));assert.ok(download.data.includes('"Period to (SGT)","2026-11-30"'));}else assert.match(download.data,/^%PDF-/);}
+ const actualMay=await finance.create(f.db,user,undefined,{now:testNow,message:'Generate a finance report for May 2026.'});assert.equal(actualMay.period.from,'2026-05-01');assert.equal(actualMay.period.to,'2026-05-31');
+ await assert.rejects(finance.create(f.db,user,new URLSearchParams({from:'2026-11-01'}),{now:testNow,message:'Generate a finance report for November 2026.'}),e=>e.status===400);assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);
+});
+
+pg('Relative report and balance periods remain anchored across the Singapore year boundary',async t=>{
+ const before=Date.parse('2026-12-31T15:59:59.999Z'),after=Date.parse('2026-12-31T16:00:00.001Z'),f=await fixture(t,{http:false,now:()=>before}),user=await actor(f.db),clock=()=>{let calls=0;return ()=>calls++?after:before;};
+ const report=await finance.create(f.db,user,undefined,{now:clock(),includeFunding:true,message:'Generate a finance report for this month.'});assert.equal(report.generatedAt,'2026-12-31T15:59:59.999Z');assert.equal(report.period.from,'2026-12-01');assert.equal(report.period.to,'2026-12-31');assert.equal(report.fundingCheck.checkedAt,report.generatedAt);
+ const historical=await require('../banking/agents/account-history').balances(f.db,user,'Show my opening and closing balances this month.',{now:clock()});assert.equal(historical.period.from,'2026-12-01');assert.equal(historical.period.to,'2026-12-31');
+});

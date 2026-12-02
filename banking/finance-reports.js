@@ -19,15 +19,17 @@ function rangeFor(params,now){
   if(range.to>today || Date.parse(range.end)-Date.parse(range.start)>366*DAY)throw new HttpError(400,'Choose a past or current finance report period of at most 366 days.');
   return range;
 }
-function paramsForMessage(message,{now=Date.now}={}){
-  const period=requestedPeriod(message,{now});
+function paramsForMessage(message,{now=Date.now,company}={}){
+  const period=requestedPeriod(message,{now,company});
   return new URLSearchParams(period);
 }
-async function create(db,user,params=new URLSearchParams(),{now=Date.now,includeFunding=false}={}){
-  const range=rangeFor(params,now);
+async function create(db,user,params=new URLSearchParams(),{now=Date.now,includeFunding=false,message}={}){
+  if(message!==undefined&&(typeof message!=='string'||[...params.keys()].length))throw new HttpError(400,'Choose report filters or a dated report request.');
+  const suppliedRange=message===undefined?rangeFor(params,now):null;
   return snapshot(db,async client=>{
     await assertCurrentUser(client,user);
-    const generatedAt=iso(now()),business=await businesses.own(client,user);
+    const generatedAt=iso(now()),reportNow=()=>Date.parse(generatedAt),business=await businesses.own(client,user);
+    const range=suppliedRange||rangeFor(paramsForMessage(message,{now:reportNow,company:business?.legalName}),reportNow);
     const accounts=(await client.query('SELECT id::text,name,number,status,balance_cents FROM accounts WHERE user_id=$1 ORDER BY id',[user.id])).rows.map(row=>({id:row.id,name:row.name,number:row.number,status:row.status,balanceCents:cents(row.balance_cents)}));
     const rows=(await client.query(`SELECT t.id,t.type,t.description,t.amount_cents,t.counterparty,t.status,t.reference,t.internal,t.requested_at,t.completed_at,
       a.id::text AS account_id,a.name AS account_name,a.number AS account_number
@@ -58,7 +60,7 @@ async function create(db,user,params=new URLSearchParams(),{now=Date.now,include
     }
     Object.assign(totals,{incomeCents:cents(incoming),outgoingCents:cents(outgoing),netCents:cents(incoming-outgoing),pendingOutgoingCents:cents(pending),rejectedOutgoingCents:cents(rejected)});
     const companies=[...grouped.values()].sort((a,b)=>{const left=a.incoming+a.outgoing,right=b.incoming+b.outgoing;return left===right?a.company.localeCompare(b.company):left>right?-1:1;}).map(row=>({company:row.company,incomeCents:cents(row.incoming),outgoingCents:cents(row.outgoing),netCents:cents(row.incoming-row.outgoing),completedCount:row.completedCount,pendingCount:row.pendingCount,rejectedCount:row.rejectedCount}));
-    const fundingCheck=includeFunding?await fundingCoverage(db,user,{now,snapshotClient:client}):null;
+    const fundingCheck=includeFunding?await fundingCoverage(db,user,{now:reportNow,snapshotClient:client}):null;
     return {...(fundingCheck?{fundingCheck}:{}),title:'Business finance activity report',generatedAt,currency:'SGD',business:business?{legalName:business.legalName,registrationNumber:business.registrationNumber}:null,period:{from:range.from,to:range.to,timeZone:'Asia/Singapore'},totals,accounts,companies,transactions,
       notes:['Opening balances are immediately before the start date; closing balances are at the end of the requested period. Current balances are separately labelled and may differ. Opening funds and own-account transfers can explain differences between balance changes and external cash flow.','Received, paid and net movement use completed external entries only; own-account transfers and opening funds are excluded.','Pending and rejected requests never change these cash-flow totals. Pending requests do not reserve funds.','Completed activity uses settlement time; pending and rejected activity uses request time. Dates are inclusive in Singapore time.','This report reflects recorded banking activity. It is not a full accounting statement or audited financial report.']};
   });

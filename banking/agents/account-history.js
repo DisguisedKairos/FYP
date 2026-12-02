@@ -6,6 +6,7 @@ const {assertActor}=require('./reports');
 const {requestedPeriod}=require('../assistant-period');
 const {periodBalances}=require('../account-period-balances');
 const {HttpError}=require('../../models/errors');
+const businesses=require('../business');
 const DAY=86400000;
 function rangeFor(message,now,{recordText,company}={}){
   const period=requestedPeriod(message,{now,recordText,company});
@@ -15,13 +16,17 @@ function rangeFor(message,now,{recordText,company}={}){
   return range;
 }
 async function balances(db,user,message,{now=Date.now}={}){
-  const range=rangeFor(message,now);
-  if(!range)return null;
+  const readTime=now(),readNow=()=>readTime;
+  // Undated questions keep the current-balance path. Potential dates need the
+  // owned business label excluded before the reporting period is decided.
+  try{if(!rangeFor(message,readNow))return null;}catch{}
   return history.snapshot(db,async client=>{
     await assertActor(client,user);
+    const business=await businesses.own(client,user),range=rangeFor(message,readNow,{company:business?.legalName});
+    if(!range)return null;
     const accounts=await periodBalances(client,user,range);
     const total=key=>cents(accounts.reduce((sum,a)=>sum+BigInt(a[key]),0n));
-    return {period:{from:range.from,to:range.to,timeZone:'Asia/Singapore'},accounts,
+    return {business:business?{legalName:business.legalName}:null,period:{from:range.from,to:range.to,timeZone:'Asia/Singapore'},accounts,
       items:[{title:'Historical balance period',detail:range.from+' to '+range.to+' (inclusive, SGT); settled entries only'},
         {title:'Opening balance across your accounts',amountCents:total('openingBalanceCents')},
         {title:'Closing balance across your accounts',amountCents:total('closingBalanceCents')},
