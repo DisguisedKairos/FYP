@@ -86,7 +86,9 @@ export async function runNewsCheck(){
     if(current!==session||!sameId(state.user?.id,userId))return;
     const referred=run?.report?.referrals?.length||0;
     toast(run?'News check '+(STATUS[run.status]||run.status).toLowerCase()+'. '+referred+' payment'+(referred===1?'':'s')+' referred for human review.':'Today’s scheduled check has already run.');
-    await Promise.all([loadNewsCheck({render:false}),ui.loadFraudCases?.({render:false})]);
+    // Sequential reads avoid starting extra hosted instances right after a long check.
+    await loadNewsCheck({render:false});
+    if(current===session)await ui.loadFraudCases?.({render:false});
   }catch(error){
     if(current===session&&error.status!==-1&&!await recoverSession(error))toast(error.message);
   }finally{
