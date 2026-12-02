@@ -188,6 +188,7 @@ function resolveEnquiry(tool,args,message,previous,{now=Date.now}={}){
  }
  if(!resolved.q)delete resolved.textMatch;
  if(!reusePrevious)return {args:resolved,message};
+ const liveBalance=tool==='get_accounts'&&current.current===true&&!retainsPeriod(message,compatible,{recordText:resolved.q,company:resolved.company||resolved.counterparty});
  // These phrases refer to a bound period, not an unfilled date field. Keep
  // every explicit new date intact, including invalid dates needing correction.
  if(compatible.period||compatible.tool==='search_transactions'&&compatible.period===null){
@@ -195,7 +196,7 @@ function resolveEnquiry(tool,args,message,previous,{now=Date.now}={}){
   message=message.replace(PERIOD_REFERENCE,(match,offset)=>instructions.slice(offset,offset+match.length)===match?(compatible.period?'the reporting window':'the unchanged search scope'):match);
  }
  let period;try{period=require('../assistant-period').requestedPeriod(message,{now,recordText:resolved.q,company:resolved.company||resolved.counterparty,allowUnbounded:tool==='search_transactions'});}catch(error){return {args:resolved,message:error.code==='ASSISTANT_UNBOUNDED_NEGATED'&&compatible.period?message+'\nFor the period '+compatible.period.from+' to '+compatible.period.to:message,boundCompany:previous.arguments?.company,resumed:true};}
- const readMessage=!period.from&&!period.unbounded&&compatible.period?message+'\nFor the period '+compatible.period.from+' to '+compatible.period.to:message;
+ const readMessage=!period.from&&!period.unbounded&&compatible.period&&!liveBalance?message+'\nFor the period '+compatible.period.from+' to '+compatible.period.to:message;
  return {args:resolved,message:readMessage,boundCompany:previous.arguments?.company,resumed:true};
 }
 module.exports={INSTRUCTIONS:INSTRUCTIONS+' '+SCOPE_INSTRUCTIONS+' '+CHART_LABEL_INSTRUCTIONS,format,narrativeFormat,parse,parseNarrative,issue,readContext,toolEvidence,actionRequested,savedOptions,enquiryFor,resolveEnquiry,compatibleEnquiry,retainsPeriod,requestedSavedDashboard,FILTERED_READS};

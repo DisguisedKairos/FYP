@@ -659,3 +659,24 @@ test('Punctuation variations in known company names stay separate from dates wit
  const literal='Find receipts with reference May Holdings Pte Ltd';assert.equal(period.withoutRecordText(literal,{recordText:company}),literal,'Optional company punctuation must not turn a different literal reference into a match');
  assert.deepEqual(period.requestedPeriod('Show receipts with October 2026 Trading Pte Ltd for November 2026.',{now,company:'October 2026 Trading Pte. Ltd.'}),{from:'2026-11-01',to:'2026-11-28'});
 });
+
+
+test('Returning to current balances clears inherited report dates while preserving explicit historical requests',()=>{
+ const period=require('../banking/assistant-period'),previous={tool:'get_finance_report',arguments:{},period:{from:'2026-10-01',to:'2026-10-31'}};
+ for(const message of ['Show my current balance.','What funds are available right now?','How much is left in my accounts now?']){
+  const current=response.resolveEnquiry('get_accounts',{reusePrevious:true,current:true},message,previous,{now});assert.deepEqual(period.requestedPeriod(current.message,{now}),{},message);assert.ok(!current.message.includes('2026-10-01'));
+ }
+ for(const args of [{reusePrevious:true},{reusePrevious:true,current:false}])assert.deepEqual(period.requestedPeriod(response.resolveEnquiry('get_accounts',args,'Show opening and closing balances.',previous,{now}).message,{now}),previous.period);
+ assert.deepEqual(period.requestedPeriod(response.resolveEnquiry('get_accounts',{reusePrevious:true,current:true},'Show the balances for November 2026.',previous,{now}).message,{now}),{from:'2026-11-01',to:'2026-11-28'});
+ assert.deepEqual(period.requestedPeriod(response.resolveEnquiry('get_accounts',{reusePrevious:true,current:true},'Keep the same period and show the closing balances.',previous,{now}).message,{now}),previous.period);
+});
+
+pg('A live balance follow-up returns current funds and a schedule funding check instead of the older closing-balance report',async t=>{
+ const testNow=()=>Date.parse('2026-12-02T04:00:00Z'),f=await fixture(t,{http:false,now:testNow}),user=await actor(f.db);let selected='get_finance_report';
+ const agents=createAgents({db:f.db,now:testNow,model:planner(()=>({name:selected,args:selected==='get_accounts'?{reusePrevious:true,current:true}:{}}))}),first=await agents.execute(user,'assistant',{message:'Generate a finance report for November 2026.'}),historical=(await agents.detail(user,first.runId)).steps[0].result;
+ const added=Math.abs(historical.totals.balanceCents-historical.totals.closingBalanceCents)+1,source=historical.accounts[0].id;await f.db.query("INSERT INTO transactions(id,account_id,type,description,amount_cents,counterparty,status,created_at,requested_at,completed_at,settlement_seq) VALUES($1,$2,'credit','Later receipt',$3,'Current Balance Test Partner','completed',$4,$4,$4,nextval('settlement_sequence'))",[randomUUID(),source,added,new Date(testNow()).toISOString()]);await f.db.query('UPDATE accounts SET balance_cents=balance_cents+$2 WHERE id=$1',[source,added]);
+ const baseline=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;selected='get_accounts';const result=await agents.execute(user,'assistant',{message:'What funds are available right now?',previousRunId:first.runId}),detail=await agents.detail(user,result.runId),value=detail.steps[0].result;
+ assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(value.period,undefined);assert.ok(value.fundingCheck);assert.equal(value.fundingCheck.checkedAt,new Date(testNow()).toISOString());
+ const current=baseline.filter(a=>value.accounts.some(owned=>owned.id===String(a.id))).reduce((sum,a)=>sum+Number(a.balance_cents),0);assert.equal(value.accounts.reduce((sum,a)=>sum+a.balanceCents,0),current);assert.notEqual(current,historical.totals.closingBalanceCents);
+ const context=(await f.db.query('SELECT context_json FROM agent_runs WHERE id=$1',[result.runId])).rows[0].context_json;assert.equal(context.lastReadEnquiry.tool,'get_accounts');assert.equal(context.lastReadEnquiry.period,undefined);assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,baseline);
+});
