@@ -18,7 +18,7 @@ Use the full email as the username. Get the current demo passwords from the proj
 | `energy-business@greenlink.demo` | `customer` | Renewable energy services |
 | `reviewer-tester@greenlink.demo` | `admin` | Bank operations and independent review |
 
-Each industry login owns one business, with its existing operating savings account, liquidity reserve and historical receipts. The administrator handles fraud reviews, fraud rules and the AI audit log. Customer logins cannot open administrator controls or another company's private records.
+Each industry login owns one business, with its existing operating savings account, liquidity reserve and historical receipts. The administrator handles fraud reviews, fraud rules, customer account review, the daily news fraud check and the AI audit log, and is the only login that receives staff alerts. Since 2 December 2026 it is also the only account with the administrator role: the retired staff-tester and maker-tester logins were returned to `customer` with `npm run admin:revoke`, keeping their past reviews and audit history. Customer logins cannot open administrator controls or another company's private records.
 
 The other feature-testing, sector-portfolio and user-created logins are retired. Their sign-in access and sessions are disabled; financial records, balances and audit history remain. The owner-approved monthly PUB test schedule for SGD 12.50 on the retired business tester was cancelled, including future occurrences. No funds were moved during cleanup.
 

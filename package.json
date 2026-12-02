@@ -14,6 +14,7 @@
     "package": "node scripts/package.js",
     "package:verify": "node scripts/verify-package.js",
     "admin:grant": "node --env-file-if-exists=.env --env-file-if-exists=.env.database-admin scripts/manage-admin.js",
+    "admin:revoke": "node --env-file-if-exists=.env --env-file-if-exists=.env.database-admin scripts/manage-admin.js --revoke",
     "admin:create": "node --env-file-if-exists=.env --env-file-if-exists=.env.database-admin scripts/create-staff.js",
     "accounts:retire": "node --env-file-if-exists=.env --env-file-if-exists=.env.database-admin scripts/retire-accounts.js",
     "db:migrate": "node --env-file-if-exists=.env --env-file-if-exists=.env.database-admin database/migrate.js",

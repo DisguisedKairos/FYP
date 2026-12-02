@@ -12,7 +12,7 @@ Each industry customer retains its operating savings and reserve. New customer s
 
 ## Bank administrator
 
-`reviewer-tester@greenlink.demo` is the only retained administrator. It handles fraud monitoring, independent payment reviews, rule management and AI audit. A customer can create a permitted held payment for independent review; the reviewer must use the normal authorization workflow. The administrator role does not grant ownership of customer deposits or their private assistant conversations.
+`reviewer-tester@greenlink.demo` is the only administrator account; the retired staff and maker testers no longer hold the role. It handles fraud monitoring, independent payment reviews, rule management and AI audit. A customer can create a permitted held payment for independent review; the reviewer must use the normal authorization workflow. The administrator role does not grant ownership of customer deposits or their private assistant conversations.
 
 ## Cases requiring isolated setup
 

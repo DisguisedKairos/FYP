@@ -5,7 +5,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const { HttpError } = require('../models/errors');
 const { assertActor } = require('./agents/reports');
 const { readPolicy, evaluateRules, validateInput } = require('./risk');
-const { enqueue, assertAuthorization } = require('./ledger');
+const { enqueue, staffRecipients, assertAuthorization } = require('./ledger');
 const iso = value => new Date(value).toISOString();
 const VERSION = 'surveillance-v4-ai';
 const reviewCodes = new Set(['confirmed_fraud', 'legitimate', 'inconclusive']);
@@ -74,7 +74,7 @@ async function recordFinding(client,row,evidence,detector,{actor,now}){
     }
     if (created || reopen) {
       await audit(client, actor, reopen ? 'fraud.case_reopened' : 'fraud.case_flagged', { caseId: id, transactionId: row.id, screeningId: inserted.rows[0].id, signalCodes: evidence.signals.map(s => s.code), score: evidence.score }, now);
-      const staff = (await client.query("SELECT id FROM users WHERE role='admin' AND id<>$1", [row.user_id])).rows;
+      const staff = await staffRecipients(client, row.user_id);
       for (const reviewer of staff) await enqueue(client, { userId: reviewer.id, type: 'fraud.flagged', title: reopen ? 'Suspicious activity case reopened' : 'Suspicious activity needs review', message: 'A payment was flagged for human investigation. Inspect the recorded AI and pattern evidence.', transactionId: row.id, metadata: { fraudCaseId: id }, createdAt: iso(now()) });
     }
     return { created, reopened: Number(Boolean(reopen)) };

@@ -98,6 +98,11 @@ async function enqueue(client, { id = randomUUID(), userId, type, title, message
   await client.query('INSERT INTO notification_outbox(id,user_id,payload_json,created_at,available_at) VALUES($1,$2,$3,$4,$4)', [id, userId, event, createdAt]);
   return event;
 }
+// Staff alerts go only to administrators who can still sign in. A retired
+// login keeps its role and history but its password marker never verifies.
+async function staffRecipients(client, excludeUserId) {
+  return (await client.query("SELECT id FROM users WHERE role='admin' AND id<>$1 AND password_hash NOT LIKE '!retired!%' ORDER BY id", [excludeUserId])).rows;
+}
 async function authorize(db, user, password, now) { return require('./auth').authorize(db, user, password, now); }
 
 async function assertAuthorization(client, user, authorization, { admin = false } = {}) {
@@ -190,7 +195,7 @@ async function submit(db, user, kind, body, options = {}) {
     if (status === 'completed') await settle(client, user, payload, resolved, binding.id, reference, createdAt, risk);
     else {
       await enqueue(client, { userId: user.id, type: status === 'pending_review' ? 'transaction.review_required' : 'transaction.blocked', title: status === 'pending_review' ? 'Transaction awaiting review' : 'Transaction declined', message: 'Your balance has not changed.', transactionId: binding.id, createdAt });
-      if (status === 'pending_review') for (const admin of (await client.query("SELECT id FROM users WHERE role='admin' AND id<>$1", [user.id])).rows) await enqueue(client, { userId: admin.id, type: 'review.requested', title: 'Independent review requested', message: `${user.name} has a transaction awaiting review.`, transactionId: binding.id, createdAt });
+      if (status === 'pending_review') for (const admin of await staffRecipients(client, user.id)) await enqueue(client, { userId: admin.id, type: 'review.requested', title: 'Independent review requested', message: `${user.name} has a transaction awaiting review.`, transactionId: binding.id, createdAt });
     }
     const result = await view(client, binding.id);
     await client.query('INSERT INTO requests(user_id,request_id,kind,payload_hash,result_json) VALUES($1,$2,$3,$4,$5)', [user.id, key, requestKind, binding.payloadHash, result]);
@@ -242,4 +247,4 @@ async function review(db, actor, id, body, options = {}) {
   });
 }
 
-module.exports = { submit, review, reviews, normalize, resolve, replay, view, authorize, assertAuthorization, accountView, transactionView, accountId, parseAmount, requestKey, canonicalHash, deterministicId, enqueue, historySummary, cents, requireAdmin };
+module.exports = { submit, review, reviews, normalize, resolve, replay, view, authorize, assertAuthorization, accountView, transactionView, accountId, parseAmount, requestKey, canonicalHash, deterministicId, enqueue, staffRecipients, historySummary, cents, requireAdmin };
