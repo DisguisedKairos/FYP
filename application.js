@@ -49,6 +49,13 @@ function accountName(value) {
   return name;
 }
 
+// Browsers that open an unknown address get a page with a way back; API clients and assets keep the JSON error.
+const NOT_FOUND_PAGE='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Page not found · Green Link Digital Bank</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css"></head><body><main class="not-found-page"><section class="panel"><h1>Page not found</h1><p>This address does not match a page in Green Link Digital Bank.</p><a class="button" href="/dashboard">Go to your dashboard</a></section></main></body></html>';
+function notFound(req, res) {
+  if (['GET', 'HEAD'].includes(req.method) && !req.path.startsWith('/api/') && req.accepts(['json', 'html']) === 'html') return res.status(404).type('html').send(NOT_FOUND_PAGE);
+  return res.status(404).json({ error: 'Endpoint not found.' });
+}
+
 function serveFrontend(app) {
   app.use(express.static(path.join(__dirname, 'public'), { dotfiles: 'deny', index: false, redirect: false }));
   app.get(['/assistant','/company-activity','/saved-dashboards'], (_req, res) => res.redirect(302, '/dashboard?chat=open'));
@@ -238,7 +245,7 @@ async function createApplication(options = {}) {
   route('post', '/api/agents/assistant', req => runAgent(req, 'assistant'));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'API endpoint not found.' }));
   serveFrontend(app);
-  app.use((_req, res) => res.status(404).json({ error: 'Endpoint not found.' }));
+  app.use(notFound);
   app.use((error, _req, res, _next) => {
     if (res.headersSent) return res.end();
     const status = error instanceof HttpError ? error.status : error.type === 'entity.too.large' ? 413 : error instanceof SyntaxError && error.status === 400 ? 400 : 500;
@@ -272,4 +279,4 @@ async function createApplication(options = {}) {
   server.once('close', () => { stopped = true; clearInterval(timer); });
   return server;
 }
-module.exports = { createApplication, trustProxy, serveFrontend, headers };
+module.exports = { createApplication, trustProxy, serveFrontend, headers, notFound };

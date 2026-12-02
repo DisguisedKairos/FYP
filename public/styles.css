@@ -594,3 +594,4 @@ dialog.wide-dialog { width:900px; }
 .news-coverage small{color:var(--muted)}
 .news-check-panel td small{display:block;margin-top:3px}
 @media(max-width:1300px){.news-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.not-found-page{min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg)}.not-found-page .panel{max-width:460px;text-align:center}.not-found-page h1{font-size:24px;margin-bottom:10px}.not-found-page p{color:var(--muted);line-height:1.7;margin-bottom:22px}

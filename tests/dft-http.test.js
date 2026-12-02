@@ -191,3 +191,13 @@ pgTest('Receipt name resolution prefers exact owned labels across dates and CSV 
  for(const suffix of ['textMatch=unknown','textMatch=words&textMatch=literal'])assert.equal((await client.request('/api/transactions?'+suffix)).status,400);
  assert.equal((await client.history({...query,q:"x' OR 1=1 --",counterparty:'Unique Partner Ltd'})).pagination.total,0);
 });
+
+pgTest('Unknown browser addresses show a not-found page while API and asset requests keep JSON 404s',async t=>{
+  const f=await fixture(t);
+  const page=await fetch(f.baseUrl+'/no-such-page',{headers:{Accept:'text/html,application/xhtml+xml,*/*;q=0.8'}});
+  assert.equal(page.status,404);assert.match(page.headers.get('content-type'),/text\/html/);
+  const html=await page.text();assert.match(html,/Page not found/);assert.match(html,/href="\/dashboard"/);assert.doesNotMatch(html,/<script/);
+  assert.match(page.headers.get('content-security-policy'),/default-src 'self'/);
+  const asset=await fetch(f.baseUrl+'/js/no-such-file.js');assert.equal(asset.status,404);assert.match(asset.headers.get('content-type'),/json/);
+  const api=await fetch(f.baseUrl+'/api/no-such-endpoint',{headers:{Accept:'text/html'}});assert.equal(api.status,401);
+});

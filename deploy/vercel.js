@@ -4,7 +4,7 @@ const express = require('express');
 const { timingSafeEqual } = require('node:crypto');
 const { isIP } = require('node:net');
 const { attachDatabasePool, ipAddress } = require('@vercel/functions');
-const { createApplication, serveFrontend, headers } = require('../application');
+const { createApplication, serveFrontend, headers, notFound } = require('../application');
 const { createDatabase } = require('../database');
 const { createRiskClient, fraudServiceUrl } = require('../banking/risk');
 const { normalizeOrigin } = require('../banking/security');
@@ -106,7 +106,7 @@ function createHostedApplication({ environment = process.env, databaseFactory = 
   serveFrontend(app);
   app.use((req, res, next) => {
     if(req.path==='/health' || req.path==='/api' || req.path.startsWith('/api/'))return next();
-    return res.status(404).json({error:'Endpoint not found.'});
+    return notFound(req, res);
   });
   app.all('/api/jobs/run', async (req, res) => {
     if (req.method !== 'GET') return res.status(405).set('Allow', 'GET').json({ error: 'Use GET for scheduled jobs.' });
