@@ -52,6 +52,7 @@ export async function loadExtras(page, { force = false } = {}) {
   if (!state.user || state.signingOut) return;
   if (page !== 'notifications') loadNotifications();
   if (page === 'notifications') return loadNotifications();
+  if (page === 'transactionDashboard') return ui.loadTransactionDashboard?.();
   if (page === 'activity') return ui.loadHistory?.();
   if (page === 'accounts' && state.route.account) return ui.loadAccountRecent?.(state.route.account);
   if (page === 'rules') ui.loadRuleAudit?.();

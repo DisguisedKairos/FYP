@@ -49,7 +49,7 @@ function serveFrontend(app) {
   app.use(express.static(path.join(__dirname, 'public'), { dotfiles: 'deny', index: false, redirect: false }));
   app.get(['/assistant','/company-activity','/saved-dashboards'], (_req, res) => res.redirect(302, '/dashboard?chat=open'));
   app.get(['/banking-insights','/business-onboarding'], (_req, res) => res.redirect(302, '/dashboard'));
-  const pages = new Set(['/', '/login', '/register', '/dashboard', '/business', '/accounts', '/transfers', '/payments', '/activity', '/scheduled-payments', '/notifications', '/fraud-monitoring', '/fraud-rules', '/ai-audit', '/custom-dashboard']);
+  const pages = new Set(['/', '/login', '/register', '/dashboard', '/business', '/accounts', '/transfers', '/payments', '/activity', '/scheduled-payments', '/notifications', '/fraud-monitoring', '/fraud-rules', '/ai-audit', '/custom-dashboard', '/transaction-dashboard']);
   app.use((req, res, next) => { if (['GET', 'HEAD'].includes(req.method) && pages.has(req.path)) return res.sendFile(path.join(__dirname, 'views', 'index.html')); next(); });
 }
 

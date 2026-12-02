@@ -4,6 +4,7 @@ export const modal = document.querySelector('#modal');
 export const ui = {};
 export const pages = {
   overview: { path: '/dashboard', label: 'Overview', icon: 'grid' },
+  transactionDashboard: { path: '/transaction-dashboard', label: 'Transaction dashboard', icon: 'statement' },
   customDashboard: {path:'/custom-dashboard',label:'My dashboard',icon:'grid'},
   business: { path: '/business', label: 'Business profile', icon: 'wallet' },
   aiAudit: { path: '/ai-audit', label: 'AI audit log', icon: 'statement', admin: true },
