@@ -22,11 +22,18 @@ function collect(results){
   if(payment?.paymentReadiness)return payment.fundingWarnings||[];
   return [...(coverage?.warnings||[]),...(payment?.fundingWarnings||[])];
 }
+// The checked period and schedule count behind a coverage answer, so an answer
+// drawn from the balance read's default check is as visible as a projection.
+function coverageItems(check,generatedAt=check.checkedAt){
+  return [
+    {title:'Scheduled-payment projection period',value:check.days+' days',detail:check.basis,date:generatedAt},
+    {title:'Scheduled occurrences included',value:String(check.occurrenceCount),detail:'Active instructions within the checked period, including overdue occurrences.'},
+  ];
+}
 function projectionItems(projection){
   return [
-    {title:'Scheduled-payment projection period',value:projection.days+' days',detail:projection.fundingCheck.basis,date:projection.generatedAt},
-    {title:'Scheduled occurrences included',value:String(projection.fundingCheck.occurrenceCount),detail:'Active instructions within the checked period, including overdue occurrences.'},
+    ...coverageItems(projection.fundingCheck,projection.generatedAt),
     ...projection.accounts.map(a=>({title:a.name,amountCents:a.projectedCents,subtitle:'Scheduled-payment projection'})),
   ];
 }
-module.exports={projectionWarnings,draftWarnings,collect,projectionItems};
+module.exports={projectionWarnings,draftWarnings,collect,projectionItems,coverageItems};

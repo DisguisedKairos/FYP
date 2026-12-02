@@ -307,6 +307,22 @@ pg('A presentation liquidity answer displays its checked period and schedule cou
  assert.ok(result.items.some(item=>item.subtitle==='Scheduled-payment projection'&&typeof item.amountCents==='number'));
 });
 
+pg('A scheduled-payment coverage answer drawn only from the balance read still shows its checked period and schedules',async t=>{
+ const f=await fixture(t,{http:false}),user=await actor(f.db),source=(await f.db.query('SELECT id::text FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0];
+ await f.db.query("INSERT INTO scheduled_payments(id,user_id,type,payload_json,amount_cents,frequency,status,next_run_at,scheduled_at,authorization_json) VALUES($1,$2,'bill',$3,10000,'monthly','active',now()+interval '23 days',now()+interval '23 days','{}'::jsonb)",[require('node:crypto').randomUUID(),user.id,{fromId:source.id,billerId:'pub',reference:'COVERAGE',amountCents:10000}]);
+ const expected=(await require('../banking/agents/reports').liquidity(f.db,user)).fundingCheck.occurrenceCount;
+ assert.ok(expected>=1);
+ const reading=reply=>createAgents({db:f.db,model:provider(async messages=>messages.some(m=>m.role==='tool')?answer('banking_evidence',reply,['get_accounts']):call('get_accounts'))});
+ const result=await reading('The funding check indicates available funds should cover active scheduled payments for the selected period [E1].').execute(user,'assistant',{message:'Can I cover my scheduled payments over the next 30 days?'});
+ assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);
+ assert.deepEqual(result.steps.map(s=>s.tool),['get_accounts']);
+ assert.ok(result.items.some(item=>item.title==='Scheduled-payment projection period'&&item.value==='30 days'));
+ assert.ok(result.items.some(item=>item.title==='Scheduled occurrences included'&&item.value===String(expected)));
+ assert.ok(result.items.some(item=>typeof item.amountCents==='number'),'current balances remain');
+ const balances=await reading('Your current balances are shown below [E1].').execute(user,'assistant',{message:'What are my current balances?'});
+ assert.ok(!balances.items.some(item=>item.title==='Scheduled-payment projection period'),'plain balance enquiries are unchanged');
+});
+
 pg('A forward scheduled-payment window reads current balances instead of asking for a report period',async t=>{
  const f=await fixture(t,{http:false}),user=await actor(f.db);
  for(const [message,days] of [['Can I cover my scheduled payments over the next 30 days?',30],['Do I have enough funds for my scheduled payments over the next 2 weeks?',14],['Can I cover my scheduled payments next month?',30]]){

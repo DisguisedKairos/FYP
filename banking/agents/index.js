@@ -26,7 +26,7 @@ const marketRisk = require('../market-risk');
 const {createMarketContext} = require('../market-context');
 const { prepareDraft, extractDraft } = require('./drafts');
 const { createOpenAIModel } = require('./openai');
-const { DRAFT_INTENT, references, narrativeIssue, relevanceIssue } = require('./evidence');
+const { DRAFT_INTENT, references, narrativeIssue, relevanceIssue, scheduledCoverageRequest } = require('./evidence');
 const guidance = require('./guidance');
 const assistantResponse = require('./response');
 const iso = value => new Date(value).toISOString();
@@ -637,7 +637,10 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
         reply=assistantParagraphs(reply);
         if(!narrativeProblem&&!clarification)context.lastReadTools=assistantResponse.readContext(results.map(r=>r.tool));
         if(!narrativeProblem&&!(responseIntent?responseIntent.requiresResearch:bankingContext.needsResearch(message))&&(generalAnswer||results.length&&results.every(r=>['get_banking_context','get_application_help'].includes(r.tool))&&(responseIntent||bankingContext.generalQuestion(message)||bankingContext.generalFollowup(message,previous.generalBankingContext))))context.generalBankingContext=reply.replace(/\s*\[E\d+\]/g,'').slice(0,2400);
-        const actions=[...(requestGuidance?.actions||[]),...results.flatMap(r=>r.value.actions || [])], items=results.filter(r=>!['get_company_activity','open_saved_dashboard','list_saved_dashboards'].includes(r.tool)).flatMap(r=>['get_accounts','get_payment_sources'].includes(r.tool)?(r.value.items||r.value.accounts.map(a=>({title:a.name,amountCents:a.balanceCents}))):r.tool==='project_liquidity'?funds.projectionItems(r.value):['get_schedules','search_transactions'].includes(r.tool)?r.value.items:r.tool==='prepare_payment_draft'?r.value.missing.map(m=>'Missing: '+m):reports.assistantItems(r.tool,r.value));
+        // A scheduled-payment coverage answer drawn only from the balance read's
+        // default check still shows the period and schedules that check covered.
+        const balanceCoverage=scheduledCoverageRequest(message)&&!results.some(r=>r.tool==='project_liquidity')?[...results].reverse().find(r=>r.tool==='get_accounts'&&r.value.fundingCheck?.available===true):undefined;
+        const actions=[...(requestGuidance?.actions||[]),...results.flatMap(r=>r.value.actions || [])], items=results.filter(r=>!['get_company_activity','open_saved_dashboard','list_saved_dashboards'].includes(r.tool)).flatMap(r=>['get_accounts','get_payment_sources'].includes(r.tool)?[...(r.value.items||r.value.accounts.map(a=>({title:a.name,amountCents:a.balanceCents}))),...(r===balanceCoverage?funds.coverageItems(r.value.fundingCheck):[])]:r.tool==='project_liquidity'?funds.projectionItems(r.value):['get_schedules','search_transactions'].includes(r.tool)?r.value.items:r.tool==='prepare_payment_draft'?r.value.missing.map(m=>'Missing: '+m):reports.assistantItems(r.tool,r.value));
         // Each tool bounds its records already. Preserve every returned item so
         // summary metrics cannot displace receipts or later parts of the answer.
         report={title:generalAnswer?'General banking explanation':'AI banking enquiry',...(generalAnswer?{answerContext:'general_banking'}:{}),reply,fundingWarnings:funds.collect(results),items,actions:actions.slice(0,8),requiresAuthorization:actions.some(a=>a.type.startsWith('draft_'))};

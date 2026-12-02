@@ -4,6 +4,8 @@ const DRAFT_INTENT = /^(?!\s*(?:how|what|why|explain)\b)(?![\s\S]*\b(?:do not|do
 // A financial evidence check, not a command vocabulary: model-selected account
 // balances cannot replace a proposed-payment check just because wording varies.
 const obligationsOnly=message=>/\b(?:scheduled|upcoming|coming due)\b/i.test(message)&&!/\b(?:additional|extra|new|proposed)\b/i.test(message);
+// Whether existing scheduled obligations can be met, without a new payment.
+const scheduledCoverageRequest=message=>obligationsOnly(message)&&/\b(?:cover|enough|sufficient|funding|shortfalls?|short|afford)\b/i.test(message)&&!DRAFT_INTENT.test(message);
 const proposedFundingRequest=message=>!obligationsOnly(message)&&(/\bafford\b/i.test(message)||
   /\b(?:pay|payments?|transfers?|invoices?|bills?)\b/i.test(message)&&(
     /\b(?:enough|sufficient)\b/i.test(message)||
@@ -219,7 +221,7 @@ function relevanceIssue(message, results, intent) {
     if(chart&&!tools.has('get_company_activity')&&!tools.has('open_saved_dashboard')&&!results.some(r=>r.tool==='save_company_dashboard'&&r.value?.saved))return 'Call get_company_activity to render the requested owned graph or chart. Omit company for all counterparties, and reusePrevious only when compatible prior read filters were supplied. A finance report or receipt list alone does not render a chart.';
     if(!chart&&/\b(?:show|list|retrieve|find|search|get)\b[^.!?]*\b(?:my|our)\s+(?:recent\s+)?transactions?\b|\b(?:my|our)\s+transaction history\b/i.test(message)&&!tools.has('search_transactions'))return 'Retrieve the requested individual receipt list using search_transactions.';
     if(/\b(?:download(?:able)?|export|pdf|csv)\b/i.test(message)&&/\b(?:finance|financial)\s+(?:activity\s+)?reports?\b/i.test(message)&&!tools.has('get_finance_report'))return 'Generate the requested downloadable finance report; account balances do not provide that output.';
-    const coverageRequest=obligationsOnly(message)&&/\b(?:cover|enough|sufficient|funding|shortfalls?|short|afford)\b/i.test(message)&&!DRAFT_INTENT.test(message);
+    const coverageRequest=scheduledCoverageRequest(message);
     if(coverageRequest&&!results.some(r=>r.value?.paymentReadiness)){
       let days;try{days=require('./reports').requestedHorizon(message);}catch(error){return error.message;}
       const coverage=[...results].reverse().find(r=>r.value?.fundingCheck)?.value.fundingCheck;
@@ -271,4 +273,4 @@ function relevanceIssue(message, results, intent) {
   if (receiptList && (!marketFraudCheck || explicitReceiptList) && !has(summaryRequest?['search_transactions','get_company_activity','open_saved_dashboard','get_finance_report']:['search_transactions'])) return 'Call search_transactions for the requested owned receipt list; an aggregate activity dashboard does not replace transaction history.';
   return null;
 }
-module.exports = { DRAFT_INTENT, references, narrativeIssue, relevanceIssue };
+module.exports = { DRAFT_INTENT, references, narrativeIssue, relevanceIssue, scheduledCoverageRequest };
