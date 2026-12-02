@@ -65,6 +65,29 @@ When changing the port, change the origin too. The proxy network reserves `172.3
 
 To use published images, set both image variables to matching commit tags, authenticate with GHCR if the packages are private, then run `docker compose pull` and `docker compose up --no-build --wait --wait-timeout 180`. Keep the banking/scorer revision aligned. A changed database-setup image applies pending checksum-verified migrations before banking starts; [Compose dependency conditions](https://docs.docker.com/compose/how-tos/startup-order/) gate startup on successful completion and healthy dependencies. A source build uses `npm run devops:up` instead.
 
+## Custom DevOps triage agent
+
+The workspace custom agent [`DevOps Failure Triage`](../.github/agents/devops-failure-triage.agent.md) is available in VS Code's agent picker. Give it a failed workflow run, pasted CI error, or reproduction symptom. It is read-only: it may inspect repository files and run an allowlisted set of checks, but it may not edit files, start infrastructure, change database state, publish images, or deploy changes.
+
+Use it as an interactive investigation partner; the GitHub Actions workflow provides the automated log-analysis/reporting path described below.
+
+To display a failed GitHub Actions run's redacted triage report in your local terminal, authenticate GitHub CLI once with `gh auth login`, then list recent runs and pass the failed run ID:
+
+```powershell
+gh run list --limit 10
+npm run triage -- 123456789
+```
+
+Run this from the repository. The command fetches only failed-step logs, prints a redacted report in the terminal, and does not upload an artifact or post a pull-request comment. It uses the deterministic classifier unless model endpoint settings are explicitly provided in the current terminal environment.
+
+## Automated failure triage
+
+A separate [`failure-triage.yml`](../.github/workflows/failure-triage.yml) workflow runs when the main CI workflow fails or is cancelled. The workflow first enables a bounded model-driven agent through GitHub Models. The agent receives only redacted failed-log evidence and may call four read-only tools: source syntax checks, Python compilation, Compose validation and Node tests. It can make at most four tool iterations, then produces a Markdown diagnosis with uncertainty and recommended follow-up checks.
+
+The agent cannot execute shell commands chosen by the model, edit files, change database data, rerun infrastructure, publish images, or delete resources. A deterministic signature classifier remains the fallback if the model endpoint, credentials, or request fails. Reports are uploaded for 14 days and posted to an associated open pull request when available.
+
+To use a repository-specific model token, add `AGENTIC_TRIAGE_TOKEN` as a repository Actions secret. Without it, the workflow uses the built-in `GITHUB_TOKEN`. `AGENTIC_TRIAGE_ENDPOINT` and `AGENTIC_TRIAGE_MODEL` are fixed in the workflow unless deliberately changed for another OpenAI-compatible endpoint and approved model.
+
 ## Credentials, data and financial controls
 
 `npm run devops:setup` creates five independently generated secrets in ignored `data/devops/secrets/`. On Unix the directory is private (0700); its files are readable by the non-root container users through Compose's read-only file mounts. Retain/back up these values privately alongside the Docker PostgreSQL volume. The existing `.env`, native data and PostgreSQL backup are never overwritten.

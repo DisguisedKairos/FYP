@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { classify, redact, createReport, evidence, runAgent } = require('../deploy/failure-triage');
+const { classify, redact, createReport, extractReportSections, evidence, runAgent } = require('../deploy/failure-triage');
 
 test('classifies PostgreSQL failures and suggests database checks', () => {
   const classifications = classify('ECONNREFUSED 127.0.0.1:5432 PostgreSQL database check failed');
@@ -22,16 +22,40 @@ test('redacts database URLs and credential assignments', () => {
 });
 
 test('creates an actionable report without raw secrets', () => {
-  const report = createReport({
-    run: { id: 42, name: 'Greenlink CI', url: 'https://example.test/run/42', conclusion: 'failure' },
-    log: 'npm test failed: AssertionError\npostgresql://owner:secret@db/greenlink'
-  });
-  assert.match(report, /Automated DevOps failure triage/);
-  assert.match(report, /@IreneeW/);
+  const report = createReport({ log: 'npm test failed: AssertionError\npostgresql://owner:secret@db/greenlink' });
+  assert.match(report, /### Likely cause areas/);
   assert.match(report, /npm test/);
   assert.match(report, /### Suggested fix/);
   assert.match(report, /Update the implementation or test expectation/);
   assert.doesNotMatch(report, /secret@db/);
+  assert.doesNotMatch(report, /Workflow:|Relevant evidence|Triage is advisory/);
+  assert.deepEqual([...report.matchAll(/^### /gm)].map(match => match[0]), ['### ', '### ', '### ']);
+});
+
+test('keeps only the three requested sections from an agent report', () => {
+  const report = extractReportSections([
+    '# Agent report',
+    'Extra introduction',
+    '### Likely cause areas',
+    '- Compose configuration',
+    '### Evidence',
+    '- internal detail',
+    '### Suggested fix',
+    '- Correct the service network.',
+    '### Suggested checks',
+    '1. docker compose config --quiet'
+  ].join('\n'));
+
+  assert.equal(report, [
+    '### Likely cause areas',
+    '- Compose configuration',
+    '',
+    '### Suggested fix',
+    '- Correct the service network.',
+    '',
+    '### Suggested checks',
+    '1. docker compose config --quiet'
+  ].join('\n'));
 });
 
 test('evidence selects unique failure lines', () => {
@@ -44,7 +68,7 @@ test('agent returns its final report when the model is configured', async () => 
   global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { role: 'assistant', content: '## Agent report\n\nLikely source failure.' } }] }) });
   try {
     const report = await runAgent('npm run check failed', { conclusion: 'failure' }, {
-      AGENTIC_TRIAGE_ENDPOINT: 'https://model.example.test', AGENTIC_TRIAGE_TOKEN: 'test-token', AGENTIC_TRIAGE_MODEL: 'test-model'
+      AGENTIC_TRIAGE_ENDPOINT: 'https://models.github.ai/inference/chat/completions', AGENTIC_TRIAGE_TOKEN: 'test-token', AGENTIC_TRIAGE_MODEL: 'test-model'
     });
     assert.match(report, /Agent report/);
   } finally {
@@ -54,4 +78,51 @@ test('agent returns its final report when the model is configured', async () => 
 
 test('agent is disabled when model configuration is absent', async () => {
   assert.equal(await runAgent('failed', { conclusion: 'failure' }, {}), null);
+});
+
+test('redacts common secrets, private data and credential-bearing URLs', () => {
+  const text = redact([
+    'OPENAI_API_KEY="sk-proj-0123456789abcdef0123456789"',
+    'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature',
+    'SERVICE_TOKEN=abcdef github_pat_123456',
+    'contact user@example.com',
+    'postgres://operator:password@db.example.test/greenlink'
+  ].join('\n'));
+  assert.doesNotMatch(text, /sk-proj-|eyJhbGci|abcdef|github_pat_|user@example.com|operator:password/);
+  assert.match(text, /SERVICE_TOKEN=\[redacted\]/);
+  assert.match(text, /email redacted/);
+});
+
+test('agent redacts logs sent to the model and secrets returned in its report', async () => {
+  const originalFetch = global.fetch;
+  let requestBody;
+  global.fetch = async (_url, options) => {
+    requestBody = JSON.parse(options.body);
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { role: 'assistant', content: '## Agent report\n\nLeaked password=hunter2.' } }] }) };
+  };
+  try {
+    const report = await runAgent('npm run check failed\nOPENAI_API_KEY=sk-proj-0123456789abcdef0123456789', { conclusion: 'failure' }, {
+      AGENTIC_TRIAGE_ENDPOINT: 'https://models.github.ai/inference/chat/completions',
+      AGENTIC_TRIAGE_TOKEN: 'test-token',
+      AGENTIC_TRIAGE_MODEL: 'test-model'
+    });
+    assert.doesNotMatch(requestBody.messages[1].content, /sk-proj-/);
+    assert.doesNotMatch(report, /hunter2/);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('agent refuses untrusted endpoints before sending its token', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = () => { throw new Error('fetch must not be called'); };
+  try {
+    await assert.rejects(runAgent('failed', { conclusion: 'failure' }, {
+      AGENTIC_TRIAGE_ENDPOINT: 'https://attacker.example.test/collect',
+      AGENTIC_TRIAGE_TOKEN: 'test-token',
+      AGENTIC_TRIAGE_MODEL: 'test-model'
+    }), /approved HTTPS endpoint/);
+  } finally {
+    global.fetch = originalFetch;
+  }
 });

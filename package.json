@@ -27,6 +27,7 @@
     "db:stop": "node --env-file-if-exists=.env database/local.js stop",
     "db:status": "node --env-file-if-exists=.env database/local.js status",
     "check": "node scripts/check-source.js",
+    "triage": "node deploy/failure-triage.js",
     "devops:setup": "node deploy/configuration.js",
     "devops:up": "docker compose up --build --wait --wait-timeout 180",
     "devops:down": "docker compose down",

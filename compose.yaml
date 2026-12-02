@@ -68,6 +68,21 @@ services:
       database-setup:
         condition: service_completed_successfully
 
+  ollama:
+    <<: *runtime
+    image: ollama/ollama:0.34.3
+    restart: unless-stopped
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NO_CLOUD: '1'
+    volumes:
+      - ollama_data:/root/.ollama
+    networks: [backend, ai-egress, model-download]
+    healthcheck:
+      test: [CMD, ollama, list]
+      interval: 10s
+      timeout: 5s
+      retries: 10
   fraud:
     <<: *runtime
     image: ${GREENLINK_FRAUD_IMAGE:-greenlink-fraud:local}
@@ -81,6 +96,9 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     secrets: [service_token]
     networks: [backend, ai-egress]
+    depends_on:
+      ollama:
+        condition: service_healthy
 
   banking:
     <<: [*banking-image, *runtime]
@@ -95,7 +113,7 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       TRUST_PROXY: 172.30.5.10/32
     secrets: [app_password, service_token, auth_encryption_key]
-    networks: [backend, frontend, ai-egress]
+    networks: [backend, ai-egress, frontend]
     depends_on:
       database-setup:
         condition: service_completed_successfully
@@ -132,9 +150,11 @@ networks:
     ipam:
       config:
         - subnet: 172.30.5.0/24
+  model-download:
 
 volumes:
   postgres_data:
+  ollama_data:
 
 secrets:
   postgres_password:
