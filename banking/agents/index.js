@@ -329,10 +329,18 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
       else if(name==='get_business_profile'){
         output=await companyProfile.analyze(db,acting,{now,months:preferences.trendMonths});
       }else if(name==='assess_counterparty_risk'){
-        if(riskEvaluations++)throw new HttpError(422,'Evaluate one bounded counterparty portfolio per request.');
-        const input=await counterpartyRisk.prepare(db,acting,args,message,{now});
-        if(!input.companies.length)output={...input,assessments:[],actions:[],items:[]};
-        else{
+        if(riskEvaluations)throw new HttpError(422,'Evaluate one bounded counterparty portfolio per request.');
+        let input=null;
+        // A refused or unmatched company name asks for the exact recorded label
+        // instead of failing the whole request. Nothing is assessed or graded.
+        try{input=await counterpartyRisk.prepare(db,acting,args,message,{now});}
+        catch(error){
+          if(!(error instanceof HttpError)||![400,404].includes(error.status))throw error;
+          output={status:'needs_company',complete:false,needsClarification:true,clarificationType:'company',reason:error.message,assessments:[],actions:[],items:[{title:'Choose an exact recorded company',detail:error.message+' Write the name exactly as recorded in Activity, or ask without a company name to assess your recorded counterparties.'}]};
+        }
+        if(input)riskEvaluations++;
+        if(input&&!input.companies.length)output={...input,assessments:[],actions:[],items:[]};
+        else if(input){
           if(typeof model.assessCounterparties!=='function')throw new HttpError(503,'Configured AI counterparty evaluation is unavailable. No replacement grades were generated.');
           const started=Date.now(),base={kind:'agent',subjectId:id,userId:user.id,actorId:user.id,provider:engine,model:model.model,promptSha256:createHash('sha256').update(counterpartyRisk.SYSTEM).digest('hex'),phase:'counterparty_risk_evaluation',attempt:++attempt,startedAt:iso(now())};
           try{
@@ -660,7 +668,7 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
         report={title:generalAnswer?'General banking explanation':'AI banking enquiry',...(generalAnswer?{answerContext:'general_banking'}:{}),reply,fundingWarnings:funds.collect(results),items,actions:actions.slice(0,8),requiresAuthorization:actions.some(a=>a.type.startsWith('draft_'))};
         if(clarification||results.some(r=>r.value.needsClarification))report={...report,title:'Assistant help and clarification',clarification:true,suggestions:guidance.suggestionsFor(acting.role)};
         const riskReport=[...results].reverse().find(r=>r.tool==='assess_counterparty_risk')?.value;
-        if(riskReport)report.counterpartyRisk=riskReport;
+        if(riskReport&&!riskReport.needsClarification)report.counterpartyRisk=riskReport;
         const newsReport=[...results].reverse().find(r=>r.tool==='analyze_news_insights')?.value;
         if(newsReport)report.newsInsights=newsReport;
         const readiness=[...results].reverse().find(r=>r.value.paymentReadiness)?.value.paymentReadiness;

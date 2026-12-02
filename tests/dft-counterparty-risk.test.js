@@ -90,7 +90,7 @@ pg('Recorded company labels are eligible for bounded news searches without claim
 pg('Company full-stop variants resolve one owned company and cannot broaden a name or merge ambiguous records',async t=>{
  const f=await fixture(t,{http:false});await seedSectorCompanies(f.db);const owner=await actor(f.db),other=(await f.db.query("SELECT * FROM users WHERE email='jamie@greenlink.demo'")).rows[0];
  const full='GLDB Demo Aurora Energy Pte. Ltd.',short=full.slice(0,-1),before=await financial(f.db);
- for(const supplied of [full,short])for(const written of [full,short]){
+ for(const supplied of [full,short])for(const written of [full,short,full+'.',full+'?']){
   const result=await risk.prepare(f.db,owner,{company:supplied},'Evaluate reputation and financial risk for '+written);
   assert.equal(result.companies.length,1);assert.equal(result.companies[0].company,full);
  }
@@ -101,6 +101,22 @@ pg('Company full-stop variants resolve one owned company and cannot broaden a na
  assert.deepEqual(await financial(f.db),before);
 });
 
+pg('An unmatched company name asks for the exact recorded label instead of failing, and a corrected name is still assessed',async t=>{
+ const f=await fixture(t,{http:false});await seedSectorCompanies(f.db);const owner=await actor(f.db),before=await financial(f.db),agents=require('../banking/agents');
+ const full='GLDB Demo Aurora Energy Pte. Ltd.',ask=(companies,answer)=>({...controlled(),chat:async messages=>{
+  const done=messages.filter(m=>m.role==='tool').length;
+  return done<companies.length?{role:'assistant',content:'',tool_calls:[{function:{name:'assess_counterparty_risk',arguments:{company:companies[done]}}}]}:{role:'assistant',content:answer};
+ }});
+ const corrected=await agents.createAgents({db:f.db,model:ask(['GLDB Demo Invented Pte. Ltd.',full],'Review the recorded exposure before arranging independent checks [E2].')}).execute(owner,'assistant',{message:'Evaluate reputation and financial risk for '+full+'.'});
+ assert.equal(corrected.counterpartyRisk.status,'completed');assert.deepEqual(corrected.counterpartyRisk.assessments.map(a=>a.company),[full]);
+ const unknown='GLDB Demo Unknown Pte. Ltd.';
+ const unmatched=await agents.createAgents({db:f.db,model:ask([unknown],'Which recorded company do you mean? Choose the exact name from your records [E1].')}).execute(owner,'assistant',{message:'Evaluate reputation and financial risk for '+unknown+'.'});
+ assert.equal(unmatched.counterpartyRisk,undefined,'no risk card is drawn without an assessment');
+ const card=unmatched.items.find(i=>i.title==='Choose an exact recorded company');assert.ok(card);assert.match(card.detail,/Recorded company not found in your permitted portfolio/);
+ const step=(await agents.createAgents({db:f.db,model:controlled()}).detail(owner,unmatched.runId)).steps[0];
+ assert.equal(step.result.clarificationType,'company');assert.deepEqual(step.result.assessments,[]);
+ assert.deepEqual(await financial(f.db),before);
+});
 pg('Tester scenario-versus-recorded-review question returns a private advisory without changing payments',async t=>{
  const f=await fixture(t,{agentModel:controlled()});await seedSectorCompanies(f.db);const client=f.client();await client.login(EMAIL,PASSWORD);const before=await financial(f.db);
  const result=await client.request('/api/agents/assistant',{method:'POST',body:{message:'Explain whether the company concerns are hypothetical scenario flags or recorded open payment reviews.'}});
