@@ -13,7 +13,7 @@ function partHtml(part,sources){
  for(const a of part.annotations||[]){
   const url=safeUrl(a.url);if(!url||!Number.isInteger(a.start)||!Number.isInteger(a.end)||a.start<at||a.end<=a.start||a.end>part.text.length)continue;
   addSource(sources,url,a.title);
-  const cited=part.text.slice(a.start,a.end),marker=/^\s*\(?\s*\[[^\]]*\]\([^)\s]*\)\s*\)?\s*$/.test(cited);
+  const cited=part.text.slice(a.start,a.end),marker=/^\s*\(?\s*\[[^\]]*\]\(\S*\)\s*\)?\s*$/.test(cited);
   html+=marker?esc(part.text.slice(at,a.start).replace(/[ \t]+$/,'')):esc(part.text.slice(at,a.end));at=a.end;
  }
  return html+esc(part.text.slice(at));
