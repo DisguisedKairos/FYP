@@ -1,7 +1,9 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
 const {fixture}=require('./dft-helpers'),{launchChrome}=require('./chrome'),news=require('../banking/news-insights');
 const NOW=Date.parse('2026-11-12T04:00:00Z'),now=()=>NOW;
+const PASSWORD=`Test1-${randomUUID()}`;
 function provider(){return {mode:'openai',model:'controlled-news-browser',inspect:async()=>({available:true}),chat:async messages=>{
  const calls=messages.filter(m=>m.role==='tool');if(calls.some(m=>m.tool_name==='analyze_news_insights'))return {role:'assistant',content:'Review the sourced implications and independent checks [E2].'};
  const name=calls.length?'analyze_news_insights':'get_market_insights';return {role:'assistant',content:'',tool_calls:[{function:{name,arguments:calls.length?{}:{topic:'industry'}}}]};
@@ -36,8 +38,8 @@ test('News advice is cleared with the chat and cannot persist into another opera
 
 
 test('Business news preferences save on desktop and the briefing button opens a company-specific chat',async t=>{
- const {seedIndustryBusinesses,CASES,PASSWORD}=require('../scripts/seed-industry-businesses');
- const f=await fixture(t,{now,agentModel:provider()});await seedIndustryBusinesses(f.db,{now});
+ const {seedIndustryBusinesses,CASES}=require('../scripts/seed-industry-businesses');
+ const f=await fixture(t,{now,agentModel:provider()});await seedIndustryBusinesses(f.db,{now,initialPassword:PASSWORD});
  const page=await launchChrome(t,{width:1280,height:950});
  await page.navigate(f.baseUrl+'/login');await page.waitFor('!!document.querySelector("#email")');
  await page.fill('#email',CASES[0].email);await page.fill('#password',PASSWORD);await page.click('#auth-form button[type=submit]');await page.waitFor('!!document.querySelector(".app-shell")');
@@ -54,13 +56,13 @@ test('Business news preferences save on desktop and the briefing button opens a 
 });
 
 test('Missing public-company evidence shows a coverage explanation without invented news flags on desktop',async t=>{
- const {seedIndustryBusinesses,CASES,PASSWORD}=require('../scripts/seed-industry-businesses');let searches=0,assessments=0;
+ const {seedIndustryBusinesses,CASES}=require('../scripts/seed-industry-businesses');let searches=0,assessments=0;
  const model={...provider(),chat:async messages=>{
   const calls=messages.filter(m=>m.role==='tool');
   if(calls.some(m=>m.tool_name==='analyze_news_insights'))return {role:'assistant',content:'No cited news is available in this request, so no news advisory flags were generated. Verify the legal company names or ask for sourced industry news [E2].'};
   return {role:'assistant',content:'',tool_calls:[{function:{name:calls.length?'analyze_news_insights':'scan_counterparty_news',arguments:{}}}]};
  },research:async()=>{searches++;throw Error('No public company may be searched');},assessNews:async()=>{assessments++;throw Error('No sourced news may be assessed');}};
- const f=await fixture(t,{now,agentModel:model});await seedIndustryBusinesses(f.db,{now});
+ const f=await fixture(t,{now,agentModel:model});await seedIndustryBusinesses(f.db,{now,initialPassword:PASSWORD});
  const page=await launchChrome(t,{width:1280,height:950});
  await page.navigate(f.baseUrl+'/login');await page.waitFor('!!document.querySelector("#email")');await page.fill('#email',CASES[0].email);await page.fill('#password',PASSWORD);await page.click('#auth-form button[type=submit]');await page.waitFor('!!document.querySelector(".app-shell")');await page.click('[data-action=assistant-toggle]');
  const before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;

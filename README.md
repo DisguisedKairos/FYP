@@ -37,7 +37,7 @@ There are two permission roles: customer (authorized business operator) and admi
 
 For assistant testing, use the [28 use cases and 160 manual questions with expected results](docs/assistant-testing.md#end-to-end-use-cases). Each case includes its role, setup and expected result. The [three-person assignment](docs/assistant-team-testing.md) provides shareable packets of 54, 55 and 55 cases, covering the full catalogue plus four recent regressions, with expected outcomes and blank result fields. Downloadable Word response/error forms are linked in each packet and the assignment table. Apply the [current hosted identity mapping](docs/assistant-team-testing.md#book-accounts-and-test-slots) when an older question bank or packet refers to Staff.
 
-Open **http://localhost:3000** or [the hosted app](https://fyp-greenlink-six.vercel.app). The current workspace uses **Neon PostgreSQL**. Use the [current email/password table](data/testing/neon/README.md) and [walkthrough](data/testing/neon/FEATURE-TESTING.md).
+Open **http://localhost:3000** or [the hosted app](https://fyp-greenlink-six.vercel.app). The current workspace uses **Neon PostgreSQL**. Use the [current login roster](data/testing/neon/README.md) and [walkthrough](data/testing/neon/FEATURE-TESTING.md). Ask the project owner for demo passwords through a private channel.
 
 There are **nine usable logins: one customer per industry and one bank administrator**:
 
@@ -65,7 +65,7 @@ Eight industry businesses have separate customer logins, operating/reserve accou
 
 In **Business profile > Customize industry news**, choose the company's operating markets, activities and priorities. Then click **Ask for an industry briefing**. The assistant retrieves real industry news, explains its conditional relevance to that business and offers sector-specific next checks with source links. Saved preferences are private to that business. Private company details are excluded from industry search queries, and news cannot authorize payments or create staff cases.
 
-Prepare these optional accounts with `npm run db:migrate` followed by `npm run demo:industries`. Reruns preserve changed passwords, preferences and banking records. Details: [company-specific briefings](docs/assistant-insights.md#company-specific-industry-briefings).
+Prepare these optional accounts with `npm run db:migrate` followed by `npm run demo:industries`. Set `DEMO_INDUSTRY_PASSWORD` privately when creating new accounts. Reruns preserve changed passwords, preferences and banking records. [Company-specific briefings](docs/assistant-insights.md#company-specific-industry-briefings)
 
 ## AI evaluation audit
 
@@ -130,7 +130,7 @@ npm run demo:agents
 
 Functional/security tests use clearly isolated controlled model adapters. They do not measure language-model quality. demo:agents uses actual configured AI provider and the private scoring gateway in a disposable PostgreSQL schema, then removes that schema. The real-process integration command is node scripts/platform-smoke.js with the configured separate TEST_DATABASE_URL; without usable model credentials it verifies the explicit unavailable path, never simulated success.
 
-The current hosted login table is in [data/testing/neon/README.md](data/testing/neon/README.md), with its walkthrough in [data/testing/neon/FEATURE-TESTING.md](data/testing/neon/FEATURE-TESTING.md). The original native files and generated feature-tour credentials/MFA material under `data/testing/` describe separate or historical fixtures. See [feature testing](docs/feature-testing.md). The selected synthetic test login files under `data/testing/` are included in Git. Application secrets, PostgreSQL credentials and live database files remain excluded; source packages exclude the entire data directory.
+The current hosted roster is in [data/testing/neon/README.md](data/testing/neon/README.md), with its walkthrough in [data/testing/neon/FEATURE-TESTING.md](data/testing/neon/FEATURE-TESTING.md). Keep demo passwords, MFA enrollment data, and recovery codes in private local files. See [feature testing](docs/feature-testing.md) for the native and isolated Neon setups. Source packages exclude the entire data directory.
 
 ## Vercel multi-service hosting
 

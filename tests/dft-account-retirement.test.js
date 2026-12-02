@@ -5,13 +5,14 @@ const assert = require('node:assert/strict');
 const { randomBytes, randomUUID } = require('node:crypto');
 const { fixture, businessProfile } = require('./dft-helpers');
 const { ensureAccounts } = require('../scripts/feature-accounts');
-const { seedIndustryBusinesses, CASES, PASSWORD: INDUSTRY_PASSWORD } = require('../scripts/seed-industry-businesses');
+const { seedIndustryBusinesses, CASES } = require('../scripts/seed-industry-businesses');
 const { RETIRED_PREFIX, isRetiredPassword, retireAccounts } = require('../scripts/retire-accounts');
 const { createAuth } = require('../banking/auth');
 const security = require('../banking/security');
 const totp = require('../banking/totp');
 
 const PASSWORD = 'RetirementFixture123!';
+const INDUSTRY_PASSWORD = `Test1-${randomUUID()}`;
 const pgTest = (name, work) => test(name, { skip: !process.env.TEST_DATABASE_URL && 'TEST_DATABASE_URL required.' }, work);
 
 // Capture every table so preservation checks also cover data added by future
@@ -114,7 +115,7 @@ pgTest('Account retirement preserves all banking and MFA history, blocks six sel
   const now = () => instant;
   const f = await fixture(t, { now, authEncryptionKey: randomBytes(32).toString('hex') });
   const features = await ensureAccounts(f.db, PASSWORD, { now });
-  await seedIndustryBusinesses(f.db, { now });
+  await seedIndustryBusinesses(f.db, { now, initialPassword: INDUSTRY_PASSWORD });
   const standard = await registered(f, 'standard'), enabled = await registered(f, 'enabled'), pending = await registered(f, 'pending');
   const targets = [features.users.staff, features.users.profile, features.users.empty, standard.user.id, enabled.user.id, pending.user.id].map(String);
   const clients = [standard, enabled, pending];

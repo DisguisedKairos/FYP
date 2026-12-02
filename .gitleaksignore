@@ -1,0 +1,15 @@
+# Fixed dummy API key in the log-redaction regression tests.
+ed991f1ab90dff1f46c8c3115f59e246df09c06d:tests/dft-failure-triage.test.js:generic-api-key:85
+ed991f1ab90dff1f46c8c3115f59e246df09c06d:tests/dft-failure-triage.test.js:generic-api-key:104
+e37f24e5ca67cd0805ec64f9db332ce24c1dee5a:tests/dft-failure-triage.test.js:generic-api-key:85
+e37f24e5ca67cd0805ec64f9db332ce24c1dee5a:tests/dft-failure-triage.test.js:generic-api-key:104
+
+# RFC 6238 public SHA-1 test vector in the TOTP regression tests.
+ceb899cf987d42fd36689fee9d182b3dbdbe1ff3:tests/dft-totp.test.js:generic-api-key:15
+ceb899cf987d42fd36689fee9d182b3dbdbe1ff3:tests/dft-totp.test.js:generic-api-key:23
+637a22ba10f4e486bfa6aca1c324e587d1123f8f:tests/dft-totp.test.js:generic-api-key:15
+637a22ba10f4e486bfa6aca1c324e587d1123f8f:tests/dft-totp.test.js:generic-api-key:23
+d75732d27274bb3752da71d1113f912603ff3529:tests/dft-totp.test.js:generic-api-key:15
+d75732d27274bb3752da71d1113f912603ff3529:tests/dft-totp.test.js:generic-api-key:23
+256a90f9c7b91074fcc9722bd2ec425362b46769:tests/dft-totp.test.js:generic-api-key:15
+256a90f9c7b91074fcc9722bd2ec425362b46769:tests/dft-totp.test.js:generic-api-key:23

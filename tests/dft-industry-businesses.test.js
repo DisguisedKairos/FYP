@@ -1,13 +1,15 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
 const {fixture}=require('./dft-helpers');
 const {PROFILES,forIndustry}=require('../banking/industry-profiles');
 const advisory=require('../banking/business-advisory');
 const news=require('../banking/news-insights');
-const {seedIndustryBusinesses,CASES,PASSWORD}=require('../scripts/seed-industry-businesses');
+const {seedIndustryBusinesses,CASES}=require('../scripts/seed-industry-businesses');
 const {hashPassword,verifyPassword}=require('../banking/security');
 const {createAgents}=require('../banking/agents');
+const PASSWORD=`Test1-${randomUUID()}`;
 const NOW=Date.parse('2026-11-24T02:00:00Z'),now=()=>NOW;
 const pg=(name,fn)=>test(name,{skip:!process.env.TEST_DATABASE_URL},fn);
 const actor=async(db,key)=>(await db.query('SELECT * FROM users WHERE email=$1',[CASES.find(c=>c.key===key).email])).rows[0];
@@ -30,7 +32,7 @@ test('Industry businesses map to eight different modular operating profiles with
 });
 
 pg('Record-label migration preserves financial history, credentials and original text in the audit trail',async t=>{
- const f=await fixture(t,{http:false,now});await seedIndustryBusinesses(f.db,{now});
+ const f=await fixture(t,{http:false,now});await seedIndustryBusinesses(f.db,{now,initialPassword:PASSWORD});
  await require('../scripts/seed-sector-companies').seedSectorCompanies(f.db,{now});
  const owner=await actor(f.db,'logistics');
  const receipt=(await f.db.query("SELECT t.id FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE a.user_id=$1 AND t.reference='INDUSTRY-DEMO' ORDER BY t.id LIMIT 1",[owner.id])).rows[0];
@@ -133,7 +135,7 @@ test('Repeatedly invalid news advice stops after its correction and never become
  await assert.rejects(model.assessNews(input),error=>error.code==='NEWS_ADVISORY_INVALID'&&error.validationAttempts===2);assert.equal(requests.length,2);
 });
 pg('Industry setup reconciles all sample funds, creates only customers and preserves unrelated accounts',async t=>{
- const f=await fixture(t,{http:false,now}),before=await financial(f.db),result=await seedIndustryBusinesses(f.db,{now});
+ const f=await fixture(t,{http:false,now}),before=await financial(f.db),result=await seedIndustryBusinesses(f.db,{now,initialPassword:PASSWORD});
  assert.equal(result.createdUsers,8);assert.equal(result.newAccounts,16);assert.equal(result.newReceipts,80);assert.equal(result.newProfiles,8);
  const rows=(await f.db.query("SELECT a.id,a.balance_cents,a.opening_balance_cents+COALESCE(sum(t.amount_cents) FILTER(WHERE t.status='completed'),0) AS expected FROM accounts a LEFT JOIN transactions t ON t.account_id=a.id GROUP BY a.id ORDER BY a.id")).rows;
  for(const row of rows)assert.equal(row.balance_cents,row.expected);
@@ -142,7 +144,7 @@ pg('Industry setup reconciles all sample funds, creates only customers and prese
  assert.deepEqual((await financial(f.db)).cases,before.cases);assert.deepEqual((await financial(f.db)).rules,before.rules);
 });
 pg('Industry reruns preserve changed passwords, business preferences and every recorded balance',async t=>{
- const f=await fixture(t,{http:false,now});await seedIndustryBusinesses(f.db,{now});const user=await actor(f.db,'logistics');
+ const f=await fixture(t,{http:false,now});await seedIndustryBusinesses(f.db,{now,initialPassword:PASSWORD});const user=await actor(f.db,'logistics');
  const changedHash=await hashPassword('ChangedIndustry123!');await f.db.query('UPDATE users SET password_hash=$2 WHERE id=$1',[user.id,changedHash]);
  const first=await advisory.read(f.db,user),selected={...first.settings,markets:['US'],priorities:['liquidity']};
  await advisory.save(f.db,user,{profileKey:first.profileKey,version:first.version,settings:selected},{now});
@@ -154,11 +156,11 @@ pg('An unrelated reserved identity rolls back every new industry user and receip
  const f=await fixture(t,{http:false,now});
  await f.db.query("INSERT INTO users(name,email,password_hash) SELECT 'Unrelated operator',$1,password_hash FROM users LIMIT 1",[CASES[7].email]);
  const before=await financial(f.db),count=(await f.db.query('SELECT count(*) AS count FROM users')).rows[0].count;
- await assert.rejects(seedIndustryBusinesses(f.db,{now}),/unrelated identity/);
+ await assert.rejects(seedIndustryBusinesses(f.db,{now,initialPassword:PASSWORD}),/unrelated identity/);
  assert.deepEqual(await financial(f.db),before);assert.equal((await f.db.query('SELECT count(*) AS count FROM users')).rows[0].count,count);assert.equal((await f.db.query('SELECT count(*)::int AS count FROM business_advisory_profiles')).rows[0].count,0);
 });
 pg('Business preferences enforce ownership, CSRF, version checks and strict settings through HTTP',async t=>{
- const f=await fixture(t,{now});await seedIndustryBusinesses(f.db,{now});const client=f.client(),other=f.client();
+ const f=await fixture(t,{now});await seedIndustryBusinesses(f.db,{now,initialPassword:PASSWORD});const client=f.client(),other=f.client();
  assert.equal((await client.request('/api/business/advisory-profile')).status,401);
  await client.login(CASES[0].email,PASSWORD);await other.login(CASES[1].email,PASSWORD);
  const mine=(await client.request('/api/business/advisory-profile')).data,theirs=(await other.request('/api/business/advisory-profile')).data;
@@ -179,13 +181,13 @@ pg('Default industry planning remains available for existing companies without a
  assert.equal((await f.db.query('SELECT count(*)::int AS count FROM business_advisory_profiles')).rows[0].count,0);
 });
 pg('The assistant researches the owned industry and returns tailored news without changing banking records',async t=>{
- const f=await fixture(t,{http:false,now});await seedIndustryBusinesses(f.db,{now});const user=await actor(f.db,'logistics'),before=await financial(f.db),captured={searches:[],advice:[]};
+ const f=await fixture(t,{http:false,now});await seedIndustryBusinesses(f.db,{now,initialPassword:PASSWORD});const user=await actor(f.db,'logistics'),before=await financial(f.db),captured={searches:[],advice:[]};
  const output=await createAgents({db:f.db,now,model:provider(captured)}).execute(user,'assistant',{message:'Show current news for my company and advise what to do next.'});
  assert.equal(captured.searches.length,1);assert.match(captured.searches[0].query,/logistics and transport/);assert.doesNotMatch(JSON.stringify(captured.searches),/GLDB Demo|@greenlink|109910|password_hash/);
  assert.equal(captured.advice[0].businessContext.companyName,CASES[0].name);assert.equal(output.newsInsights.businessContext.profileKey,'logistics');assert.match(output.newsInsights.insights[0].recommendations[1],/logistics manager/);assert.deepEqual(output.actions,[]);assert.equal(output.narrativeWithheld,undefined);assert.deepEqual(await financial(f.db),before);
 });
 pg('The same news produces separately scoped company advice and different permitted next steps',async t=>{
- const f=await fixture(t,{http:false,now});await seedIndustryBusinesses(f.db,{now});const outputs=[];
+ const f=await fixture(t,{http:false,now});await seedIndustryBusinesses(f.db,{now,initialPassword:PASSWORD});const outputs=[];
  for(const key of ['logistics','technology']){const context=await advisory.context(f.db,await actor(f.db,key));const input=news.prepare([report()],{now,businessContext:context});outputs.push(news.validate(reply(input),input));}
  assert.notEqual(outputs[0].businessContext.companyName,outputs[1].businessContext.companyName);assert.notDeepEqual(outputs[0].insights[0].recommendations,outputs[1].insights[0].recommendations);
  assert.match(outputs[1].insights[0].recommendations[1],/service owner|security lead/);

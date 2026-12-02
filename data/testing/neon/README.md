@@ -2,21 +2,21 @@
 
 Updated **26 November 2026**. There are **nine usable logins: one customer for each of eight industries, plus one bank administrator**. The local app at http://localhost:3000 and [the hosted app](https://fyp-greenlink-six.vercel.app) use this Neon database when configured with the current connection settings.
 
-Use the full email as the username. Retained passwords were preserved; this cleanup did not reset passwords or MFA. The values below are the shared synthetic demo credentials; a later password change takes precedence.
+Use the full email as the username. Get the current demo passwords from the project owner through a private channel.
 
 ## Industry business demo accounts
 
-| Login email | Demo password | Permission role | Industry |
-| --- | --- | --- | --- |
-| `logistics-business@greenlink.demo` | `IndustryDemo123!` | `customer` | Logistics and freight transport |
-| `technology-business@greenlink.demo` | `IndustryDemo123!` | `customer` | Technology and software services |
-| `manufacturing-business@greenlink.demo` | `IndustryDemo123!` | `customer` | Manufacturing and electronics |
-| `wholesale-business@greenlink.demo` | `IndustryDemo123!` | `customer` | Wholesale import and export |
-| `hospitality-business@greenlink.demo` | `IndustryDemo123!` | `customer` | Food and hospitality |
-| `construction-business@greenlink.demo` | `IndustryDemo123!` | `customer` | Construction and property services |
-| `healthcare-business@greenlink.demo` | `IndustryDemo123!` | `customer` | Healthcare and medical supplies |
-| `energy-business@greenlink.demo` | `IndustryDemo123!` | `customer` | Renewable energy services |
-| `reviewer-tester@greenlink.demo` | `GLTest-ljDD9JhfDfmi!a1` | `admin` | Bank operations and independent review |
+| Login email | Permission role | Industry |
+| --- | --- | --- |
+| `logistics-business@greenlink.demo` | `customer` | Logistics and freight transport |
+| `technology-business@greenlink.demo` | `customer` | Technology and software services |
+| `manufacturing-business@greenlink.demo` | `customer` | Manufacturing and electronics |
+| `wholesale-business@greenlink.demo` | `customer` | Wholesale import and export |
+| `hospitality-business@greenlink.demo` | `customer` | Food and hospitality |
+| `construction-business@greenlink.demo` | `customer` | Construction and property services |
+| `healthcare-business@greenlink.demo` | `customer` | Healthcare and medical supplies |
+| `energy-business@greenlink.demo` | `customer` | Renewable energy services |
+| `reviewer-tester@greenlink.demo` | `admin` | Bank operations and independent review |
 
 Each industry login owns one business, with its existing operating savings account, liquidity reserve and historical receipts. The administrator handles fraud reviews, fraud rules and the AI audit log. Customer logins cannot open administrator controls or another company's private records.
 
@@ -37,4 +37,4 @@ See the [current walkthrough](FEATURE-TESTING.md) and [assistant question bank](
 
 `npm run demo:industries` prepares the eight industry fixtures on an appropriately configured development database and preserves changed credentials and existing records. The full feature-tour and sector-portfolio seeders are for fresh or isolated fixtures; their historical credential JSON is not the current hosted roster. Do not rerun those seeders to restore retired shared logins.
 
-The original native PostgreSQL fixtures have separate credentials and do not describe this Neon roster. [Account-retirement instructions](../../../docs/feature-testing.md#retire-an-existing-login) explain the operator preview/apply process. These synthetic demo credentials remain excluded from release packages; database connections and application/API secrets must stay private.
+The original native PostgreSQL fixtures use separate credentials. [Account-retirement instructions](../../../docs/feature-testing.md#retire-an-existing-login) explain the operator preview and apply process. Keep demo credentials in private local files.

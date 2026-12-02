@@ -253,7 +253,7 @@ async function waitForScheduledExamples(db, examples) {
 
 function renderGuide(manifest, credentials, examples, verified) {
   const rows = ACCOUNTS.map(a => `| ${a.email} | ${a.role} | ${a.status || (a.key === 'profile' ? 'Missing profile' : 'Staff workspace')} | ${a.number || 'No deposit account'} | ${a.purpose} |`).join('\n');
-  return `# Greenlink private feature-testing logins\n\nOpen ${credentials.origin}. These are dedicated synthetic test identities. Original users, passwords, accounts and fraud settings are preserved.\n\nInitial password for all ten new users: **${credentials.password}**\n\nChanged passwords, approvals, review decisions and balances are retained when setup is repeated.\n\n| Login email | Actual permission role | Business state | Operating account | Test purpose |\n| --- | --- | --- | --- | --- |\n${rows}\n\n## Feature walkthrough\n\nFollow docs/feature-testing.md for every screen and workflow. Use different browser profiles/private windows for maker and reviewer. Business operating account: 1088800101; reserve: 1088800102; recipient: 1088800201.\n\nPrepared payment outcomes:\n\n${Object.entries(examples.payments).map(([key,p])=>`- ${key}: ${p.status}, AI score ${p.modelScore}, combined score ${p.score}; receipt ${p.id}`).join('\n')}\n\nPrepared schedules:\n\n${Object.entries(examples.schedules).map(([key,s])=>`- ${key}: ${s.status}; instruction ${s.id}${s.error?' ('+s.error+')':''}`).join('\n')}\n\n## Authenticator account\n\nOnly mfa-tester@greenlink.demo requires a second factor initially. Add this account to your authenticator using the private secret **${credentials.mfa?.secret || 'See saved credentials'}**.\n\nAuthenticator URI: ${credentials.mfa?.otpauthUrl || ''}\n\nOr run npm run test:accounts:otp to obtain the current local test code. Codes cannot be reused; wait for the next 30-second slot after a successful code login.\n\nUnused initial recovery codes (one use each):\n\n${(credentials.mfa?.recoveryCodes || []).map(code=>'- '+code).join('\n')}\n\n## Verification\n\n${verified.length} sign-ins verified through real Express/PostgreSQL. MFA password-only sign-in was refused, recovery sign-in succeeded, customer administrator access and cross-business reads were refused, and assistant balance enquiry succeeded. The original-record fingerprint check passed. Test financial writes were scored by the configured private Python service; original policy values were retained.\n\nThis file and feature-accounts.json contain synthetic demo credentials shared under data/testing/. Rotate or remove demo accounts before public deployment. Application secrets, PostgreSQL connection credentials and other runtime data remain excluded from Git.\n`;
+  return `# Greenlink private feature-testing logins\n\nOpen ${credentials.origin}. These are dedicated synthetic test identities. Original users, passwords, accounts and fraud settings are preserved.\n\nInitial password for all ten new users: **${credentials.password}**\n\nChanged passwords, approvals, review decisions and balances are retained when setup is repeated.\n\n| Login email | Actual permission role | Business state | Operating account | Test purpose |\n| --- | --- | --- | --- | --- |\n${rows}\n\n## Feature walkthrough\n\nFollow docs/feature-testing.md for every screen and workflow. Use different browser profiles/private windows for maker and reviewer. Business operating account: 1088800101; reserve: 1088800102; recipient: 1088800201.\n\nPrepared payment outcomes:\n\n${Object.entries(examples.payments).map(([key,p])=>`- ${key}: ${p.status}, AI score ${p.modelScore}, combined score ${p.score}; receipt ${p.id}`).join('\n')}\n\nPrepared schedules:\n\n${Object.entries(examples.schedules).map(([key,s])=>`- ${key}: ${s.status}; instruction ${s.id}${s.error?' ('+s.error+')':''}`).join('\n')}\n\n## Authenticator account\n\nOnly mfa-tester@greenlink.demo requires a second factor initially. Add this account to your authenticator using the private secret **${credentials.mfa?.secret || 'See saved credentials'}**.\n\nAuthenticator URI: ${credentials.mfa?.otpauthUrl || ''}\n\nOr run npm run test:accounts:otp to obtain the current local test code. Codes cannot be reused; wait for the next 30-second slot after a successful code login.\n\nUnused initial recovery codes (one use each):\n\n${(credentials.mfa?.recoveryCodes || []).map(code=>'- '+code).join('\n')}\n\n## Verification\n\n${verified.length} sign-ins verified through real Express/PostgreSQL. MFA password-only sign-in was refused, recovery sign-in succeeded, customer administrator access and cross-business reads were refused, and assistant balance enquiry succeeded. The original-record fingerprint check passed. Test financial writes were scored by the configured private Python service; original policy values were retained.\n\nThis guide and feature-accounts.json contain demo credentials and are ignored by Git. Share their contents privately. Rotate or retire exposed demo accounts.\n`;
 }
 
 async function main() {
@@ -264,6 +264,7 @@ async function main() {
   const matchingNeon = neon && require('../database/neon').sameTarget(process.env.MIGRATION_DATABASE_URL, databaseUrl.href);
   if (!localOrigin || (neon ? !matchingNeon : !['localhost', '127.0.0.1', '[::1]'].includes(databaseUrl.hostname))) throw new Error('Use a loopback application and an explicit local database, or --neon with matching Neon migration/runtime endpoints.');
   const directory = path.resolve(__dirname, '..', 'data', 'testing', ...(neon ? ['neon'] : [])), filename = path.join(directory, 'feature-accounts.json');
+  const guideFile = path.join(directory, neon ? 'FEATURE-TESTING.private.md' : 'FEATURE-TESTING.md');
   const owner = createOperatorDatabase(), runtime = createDatabase();
   let lock;
   try {
@@ -291,7 +292,8 @@ async function main() {
     const manifest = await ensureAccounts(owner, credentials.password);
     const completed = (await owner.query("SELECT metadata FROM audit_log WHERE event_type='operator.feature_tour_ready' AND metadata->>'fixture'=$1 ORDER BY id DESC LIMIT 1", [FIXTURE])).rows[0];
     if (completed) {
-      console.log(`Feature accounts already exist; no passwords, balances, reviews or MFA settings were reset.\nPrivate login guide: ${path.join(directory, 'FEATURE-TESTING.md')}`);
+      console.log(`Feature accounts already exist. Private credentials: ${filename}`);
+      if (fs.existsSync(guideFile)) console.log(`Private login guide: ${guideFile}`);
       return;
     }
     const riskClient = createRiskClient({ db: runtime });
@@ -307,11 +309,11 @@ async function main() {
     assert.equal(discrepancy.length, 0, 'A ledger balance does not reconcile.');
     let guide = renderGuide(manifest, credentials, examples, verified);
     if (neon) guide = guide.replaceAll('npm run test:accounts:otp', 'npm run test:accounts:otp:neon').replaceAll('data/testing/', 'data/testing/neon/');
-    savePrivate(path.join(directory, 'FEATURE-TESTING.md'), guide);
+    savePrivate(guideFile, guide);
     await owner.query("INSERT INTO audit_log(event_type,metadata) VALUES('operator.feature_tour_ready',$1)", [{ fixture: FIXTURE, users: manifest.users, examples, verifiedSignIns: verified.length,
       originalRecordsPreserved: true, originalFingerprint: digest(before) }]);
     console.table(ACCOUNTS.map(a => ({ email: a.email, role: a.role, business: a.status || 'none', account: a.number || 'staff only' })));
-    console.log(`Created ${ACCOUNTS.length} test logins; ${verified.length} sign-ins verified. Original records and policy settings preserved.\nPrivate guide: ${path.join(directory, 'FEATURE-TESTING.md')}\nPassword: ${credentials.password}`);
+    console.log(`Created ${ACCOUNTS.length} test logins; ${verified.length} sign-ins verified. Original records and policy settings preserved.\nPrivate guide: ${guideFile}\nPassword: ${credentials.password}`);
   } finally {
     if (lock) { await lock.query('SELECT pg_advisory_unlock_all()').catch(() => {}); lock.release(); }
     await runtime.close(); await owner.close();

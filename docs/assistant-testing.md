@@ -23,8 +23,8 @@ For a presentation, use the [current presentation questions and role/setup instr
 
 Use credentials for the actual database/environment:
 
-- [Neon email/password table](../data/testing/neon/README.md) and [Neon fixture walkthrough/MFA](../data/testing/neon/FEATURE-TESTING.md).
-- [Original native PostgreSQL fixture walkthrough](../data/testing/FEATURE-TESTING.md).
+- [Neon login roster](../data/testing/neon/README.md) and [Neon fixture walkthrough](../data/testing/neon/FEATURE-TESTING.md).
+- [Original native PostgreSQL fixture walkthrough](feature-testing.md#original-native-setup).
 
 The same email can have different credentials between databases. Ask the owner if a shared password changed. This guide does not copy/reset credentials.
 

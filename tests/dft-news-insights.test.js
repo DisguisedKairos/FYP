@@ -1,5 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
 const news=require('../banking/news-insights'),{createOpenAIModel}=require('../banking/agents/openai'),{createAgents}=require('../banking/agents');
 const {fixture}=require('./dft-helpers'),{relevanceIssue}=require('../banking/agents/evidence');
 const NOW=Date.parse('2026-11-12T04:00:00Z'),now=()=>NOW,modelName='gpt-6-luna';
@@ -65,7 +66,8 @@ for(const unavailable of [false,true])pg('Combined company and industry advice r
 });
 
 pg('Counterparty advice with no eligible public evidence returns a coverage explanation without invented analysis',async t=>{
- const f=await fixture(t,{http:false,now});await require('../scripts/seed-industry-businesses').seedIndustryBusinesses(f.db,{now});
+ const f=await fixture(t,{http:false,now});
+ await require('../scripts/seed-industry-businesses').seedIndustryBusinesses(f.db,{now,initialPassword:`Test1-${randomUUID()}`});
  const user=(await f.db.query("SELECT * FROM users WHERE email='logistics-business@greenlink.demo'")).rows[0],before=await financial(f.db);let searches=0,assessments=0;
  const model={mode:'openai',model:modelName,inspect:async()=>({available:true}),research:async()=>{searches++;throw Error('Controlled public search outage');},assessNews:async()=>{assessments++;throw Error('No evidence may be assessed');},chat:async messages=>{
   const tools=messages.filter(m=>m.role==='tool');

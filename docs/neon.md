@@ -50,7 +50,7 @@ npm run test:accounts:neon
 npm run test:accounts:otp:neon
 ~~~
 
-The account command uses the real configured AI scoring gateway and verifies login, independent authorization, customer isolation, MFA and assistant evidence. It requires a loopback application origin and matching Neon migration/runtime endpoints. It writes feature-tour credentials and recovery codes under `data/testing/neon/`, so preserve the current hosted guides before generating files for another database. Reruns retain changed passwords, MFA, balances and review decisions within that fixture. Historical feature-tour files do not establish current hosted credentials. Database connection credentials and API keys remain private.
+The account command uses the real configured AI scoring gateway and verifies login, independent authorization, customer isolation, MFA and assistant evidence. It requires a loopback application origin and matching Neon migration/runtime endpoints. It records the isolated fixture's credentials and recovery codes in the Git-ignored `data/testing/neon/feature-accounts.json` and `data/testing/neon/FEATURE-TESTING.private.md`. Reruns retain changed passwords, MFA, balances and review decisions within that fixture. Ask the project owner for the current hosted demo credentials through a private channel.
 
 These are newly generated test identities. Existing local users, passwords and transactions were not uploaded. The original native PostgreSQL database remains on 127.0.0.1:55432. A private pre-setup database dump and environment copies are retained under data/backups/neon-setup-2026-10-29T05-21-25-748Z/. Keep native and Neon credential guides separate.
 

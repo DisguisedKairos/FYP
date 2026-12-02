@@ -17,7 +17,7 @@ Historical workflows below describe the full isolated feature-tour fixture. Pend
 
 Run `npm run test:accounts` explicitly with the native local PostgreSQL configuration and the Python scorer available (`npm start`). It adds ten dedicated test logins to the native app at `http://localhost:3000`. The Docker app on port 8080 and the isolated fraud demo on port 3001 have their own databases and logins.
 
-The command generates one random initial password, prints it once, and stores it in `data/testing/feature-accounts.json` and `data/testing/FEATURE-TESTING.md`. The demo guide also contains the MFA account's authenticator secret and unused recovery codes. The selected synthetic demo login files are included in Git for project testing. Anyone with repository access can use their passwords and MFA material. Rotate or remove demo accounts before public deployment. Application secrets, PostgreSQL credentials and other runtime data remain excluded from Git; source archives and container images exclude the entire data directory.
+The command generates one random initial password, prints it once, and stores it in `data/testing/feature-accounts.json` and `data/testing/FEATURE-TESTING.md`. The private guide also contains the MFA account's authenticator secret and unused recovery codes. Git ignores both generated files. Share credentials through a private channel and rotate or retire exposed demo logins. Source archives and container images exclude the entire data directory.
 
 The native database remains separate from the current Neon roster; retain its original credentials and login inventory. The full ten-feature-login fixture also remains available for fresh or isolated test databases.
 
@@ -52,7 +52,7 @@ The feature setup uses the real configured Python scorer and the existing rule p
 ## Login security, MFA and sessions
 
 1. All new identities use the generated initial password in the private guide. Only the MFA tester initially requires a second factor. Wrong credentials are refused and durable throttles remain enabled.
-2. For the MFA tester, add the private guide's secret/URI to an authenticator, or run **`npm run test:accounts:otp:neon`** for the current Neon app, or **`npm run test:accounts:otp`** for the original native database. Each accepted code can be used once; wait for the next 30-second slot after using it.
+2. For the MFA tester, add the private guide's secret or URI to an authenticator. Run **`npm run test:accounts:otp:neon`** for the isolated Neon fixture or **`npm run test:accounts:otp`** for the original native database. Wait for the next 30-second slot after using an accepted code.
 3. Use an unused recovery code from the private guide to test recovery login. It becomes invalid after use. One initial code was consumed by the setup's successful recovery-login check; nine remain initially.
 4. On an ordinary customer account, open Profile & security and enroll/confirm your own authenticator, inspect the ten one-use recovery codes, then test code login and disabling MFA with the current password and a fresh code.
 5. Sign into the same test identity in two browser profiles. Change its password in one; the old password and other session stop working. Test Revoke all sessions and confirm both sessions are signed out. Setup reruns preserve these changes and never reset passwords or MFA.

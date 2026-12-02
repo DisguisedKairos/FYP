@@ -1,10 +1,10 @@
 'use strict';
 const {createHash}=require('node:crypto');
 const {createOperatorDatabase}=require('../database');
-const {hashPassword}=require('../banking/security');
+const {hashPassword,password:validatePassword}=require('../banking/security');
 const businesses=require('../banking/business');
 const {PROFILES}=require('../banking/industry-profiles');
-const FIXTURE='gldb-industry-businesses-v1',PASSWORD='IndustryDemo123!';
+const FIXTURE='gldb-industry-businesses-v1';
 const CASES=Object.freeze([
  {key:'logistics',cashFlow:[[22,18],[18,21],[27,24],[24,19]],incomeDescription:'Freight customer settlement',expenseDescription:'Carrier and port charges',name:'GLDB Demo Meridian Logistics Pte. Ltd.',industry:'Logistics and freight transport',fundingCents:8000000,partner:'GLDB Demo Straits Carrier Pte. Ltd.'},
  {key:'technology',cashFlow:[[12,7],[14,8],[16,9],[17,11]],incomeDescription:'Subscription customer settlement',expenseDescription:'Cloud infrastructure charges',name:'GLDB Demo Nimbus Cloud Pte. Ltd.',industry:'Technology and software services',fundingCents:12000000,partner:'GLDB Demo Cloud Infrastructure Pte. Ltd.'},
@@ -16,14 +16,19 @@ const CASES=Object.freeze([
  {key:'energy',cashFlow:[[5,12],[35,8],[2,15],[55,13]],incomeDescription:'Energy project milestone settlement',expenseDescription:'Energy equipment procurement',name:'GLDB Demo Aurora Renewables Pte. Ltd.',industry:'Renewable energy services',fundingCents:25000000,partner:'GLDB Demo Solar Equipment Pte. Ltd.'}
 ].map((businessCase,index)=>Object.freeze({...businessCase,email:businessCase.key+'-business@greenlink.demo',registration:'GLDB-DEMO-'+businessCase.key.toUpperCase(),number:'109910'+String(index+1).padStart(2,'0')+'01',reserveNumber:'109910'+String(index+1).padStart(2,'0')+'02'})));
 const idFor=value=>{const h=createHash('sha256').update(FIXTURE+':'+value).digest('hex');return h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32);};
-async function seedIndustryBusinesses(db,{now=Date.now}={}){
+async function seedIndustryBusinesses(db,{now=Date.now,initialPassword}={}){
  return db.transaction(async client=>{
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('greenlink:industry-businesses:'||current_schema(),0))");
   const result={fixture:FIXTURE,createdUsers:0,newAccounts:0,newReceipts:0,newProfiles:0,accounts:[]};
   const date=days=>new Date(now()-days*86400000).toISOString();
   for(const businessCase of CASES){
    let user=(await client.query('SELECT * FROM users WHERE email=$1 FOR UPDATE',[businessCase.email])).rows[0],created=false;
-   if(!user){user=(await client.query("INSERT INTO users(name,email,password_hash,role,created_at) VALUES($1,$2,$3,'customer',$4) RETURNING *",[PROFILES[businessCase.key].label+' operator',businessCase.email,await hashPassword(PASSWORD),date(120)])).rows[0];created=true;result.createdUsers++;}
+   if(!user){
+    const passwordHash=await hashPassword(validatePassword(initialPassword,'DEMO_INDUSTRY_PASSWORD'));
+    user=(await client.query("INSERT INTO users(name,email,password_hash,role,created_at) VALUES($1,$2,$3,'customer',$4) RETURNING *",[PROFILES[businessCase.key].label+' operator',businessCase.email,passwordHash,date(120)])).rows[0];
+    created=true;
+    result.createdUsers++;
+   }
    if(user.role!=='customer')throw new Error('An industry-demo identity must remain a customer business operator.');
    if(!created&&!(await client.query("SELECT 1 FROM audit_log WHERE target_user_id=$1 AND event_type='operator.industry_demo_seeded' AND metadata->>'fixture'=$2 AND metadata->>'key'=$3 LIMIT 1",[user.id,FIXTURE,businessCase.key])).rowCount)throw new Error('A reserved industry-demo email belongs to an unrelated identity; no records were changed.');
    let business=(await client.query('SELECT * FROM businesses WHERE primary_user_id=$1',[user.id])).rows[0];
@@ -61,7 +66,12 @@ async function main(){
  const {sameTarget,secureNeonUrl}=require('../database/neon');
  if(!process.env.MIGRATION_DATABASE_URL)throw new Error('Use the private migration credentials to create the dedicated business demonstrations.');
  if(new URL(process.env.MIGRATION_DATABASE_URL).hostname.endsWith('.neon.tech')){secureNeonUrl(process.env.MIGRATION_DATABASE_URL);if(!sameTarget(process.env.MIGRATION_DATABASE_URL,process.env.DATABASE_URL))throw new Error('Runtime and migration connections must target the same Neon database.');}
- const db=createOperatorDatabase();try{await db.migrate();console.log(JSON.stringify(await seedIndustryBusinesses(db),null,2));}finally{await db.close();}
+ const db=createOperatorDatabase();
+ try{
+  await db.migrate();
+  const result=await seedIndustryBusinesses(db,{initialPassword:process.env.DEMO_INDUSTRY_PASSWORD});
+  console.log(JSON.stringify(result,null,2));
+ }finally{await db.close();}
 }
-module.exports={seedIndustryBusinesses,CASES,PASSWORD,FIXTURE};
+module.exports={seedIndustryBusinesses,CASES,FIXTURE};
 if(require.main===module)main().catch(error=>{console.error('Industry demonstration setup failed: '+error.message);process.exitCode=1;});
