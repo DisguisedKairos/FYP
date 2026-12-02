@@ -648,3 +648,14 @@ test('Negated all-date instructions retain a bound period or ask for one instead
  assert.deepEqual(period.requestedPeriod('Not all dates, only November 2026.',{now,allowUnbounded:true}),{from:'2026-11-01',to:'2026-11-28'});
  assert.deepEqual(period.requestedPeriod('Find receipts containing "not all dates".',{now,allowUnbounded:true,recordText:'not all dates'}),{});
 });
+
+
+test('Punctuation variations in known company names stay separate from dates without changing literal references',()=>{
+ const period=require('../banking/assistant-period'),company='May Holdings Pte. Ltd.';
+ for(const name of ['May Holdings Pte. Ltd.','May Holdings Pte. Ltd','May Holdings Pte Ltd'])assert.deepEqual(period.requestedPeriod('Generate a finance report for '+name+' for November 2026.',{now,company}),{from:'2026-11-01',to:'2026-11-28'});
+ assert.deepEqual(period.requestedPeriod('Generate a finance report for May 2026.',{now,company}),{from:'2026-05-01',to:'2026-05-31'});
+ assert.deepEqual(period.requestedPeriod('Show receipts from 01.11.2026 to 19.11.2026.',{now,company:'...'}),{from:'2026-11-01',to:'2026-11-19'},'A punctuation-only company label cannot erase date separators');
+ const helper=require.resolve('../banking/assistant-period'),script='const p=require('+JSON.stringify(helper)+');const input="May"+".".repeat(100)+" Other for November 2026";if(p.withoutRecordText(input,{company:"May"+".".repeat(100)+" Holdings"})!==input)process.exit(2);';require('node:child_process').execFileSync(process.execPath,['-e',script],{timeout:8000,stdio:'pipe'});
+ const literal='Find receipts with reference May Holdings Pte Ltd';assert.equal(period.withoutRecordText(literal,{recordText:company}),literal,'Optional company punctuation must not turn a different literal reference into a match');
+ assert.deepEqual(period.requestedPeriod('Show receipts with October 2026 Trading Pte Ltd for November 2026.',{now,company:'October 2026 Trading Pte. Ltd.'}),{from:'2026-11-01',to:'2026-11-28'});
+});

@@ -25,11 +25,13 @@ function paramsForMessage(message,{now=Date.now,company}={}){
 }
 async function create(db,user,params=new URLSearchParams(),{now=Date.now,includeFunding=false,message}={}){
   if(message!==undefined&&(typeof message!=='string'||[...params.keys()].length))throw new HttpError(400,'Choose report filters or a dated report request.');
-  const suppliedRange=message===undefined?rangeFor(params,now):null;
+  // Validate URL filters up front, then bind their defaults to the snapshot
+  // timestamp so a midnight boundary cannot split the period and report time.
+  if(message===undefined)rangeFor(params,now);
   return snapshot(db,async client=>{
     await assertCurrentUser(client,user);
     const generatedAt=iso(now()),reportNow=()=>Date.parse(generatedAt),business=await businesses.own(client,user);
-    const range=suppliedRange||rangeFor(paramsForMessage(message,{now:reportNow,company:business?.legalName}),reportNow);
+    const range=rangeFor(message===undefined?params:paramsForMessage(message,{now:reportNow,company:business?.legalName}),reportNow);
     const accounts=(await client.query('SELECT id::text,name,number,status,balance_cents FROM accounts WHERE user_id=$1 ORDER BY id',[user.id])).rows.map(row=>({id:row.id,name:row.name,number:row.number,status:row.status,balanceCents:cents(row.balance_cents)}));
     const rows=(await client.query(`SELECT t.id,t.type,t.description,t.amount_cents,t.counterparty,t.status,t.reference,t.internal,t.requested_at,t.completed_at,
       a.id::text AS account_id,a.name AS account_name,a.number AS account_number

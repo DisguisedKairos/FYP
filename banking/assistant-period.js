@@ -62,7 +62,12 @@ function withoutRecordText(message,{recordText,company}={}){
     const term=patternFor(recordText);
     text=text.replace(new RegExp(prefix+term+'(?=$|\\s|[.!?,;:])','gi'),erase);
   }
-  if(typeof company==='string'&&company.trim())text=text.replace(new RegExp('(?<![\\p{L}\\p{N}_])'+patternFor(company)+'(?![\\p{L}\\p{N}_])','giu'),erase);
+  if(typeof company==='string'&&/[\p{L}\p{N}]/u.test(company)){
+    // One bounded quantifier per dot run avoids exponential backtracking when
+    // an untrusted label contains many full stops followed by a different word.
+    const companyPattern=patternFor(company).replace(/(?:\\\.)+/g,dots=>'\\.{0,'+dots.length/2+'}');
+    text=text.replace(new RegExp('(?<![\\p{L}\\p{N}_])'+companyPattern+'(?![\\p{L}\\p{N}_])','giu'),erase);
+  }
   return text;
 }
 function requestedPeriod(message,{now=Date.now,recordText,company,allowUnbounded=false}={}){
