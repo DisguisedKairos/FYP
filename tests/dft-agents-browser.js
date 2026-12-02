@@ -19,6 +19,15 @@ async function visit(page,base,route){
   await page.navigate(base+route);await page.waitFor('!!document.querySelector(".app-shell")');
 }
 
+test('Historical balance cards stay visible with truthful provenance when model wording is rejected',async t=>{
+ const now=()=>Date.parse('2026-12-02T07:04:00Z'),agentModel={mode:'openai',model:'controlled-openai',inspect:async()=>({available:true}),chat:async messages=>messages.some(m=>m.role==='tool')?{content:'Your opening balance was SGD 999999 and your closing balance was SGD 888888 [E1].',intent:{mode:'banking_evidence',requiresResearch:false,requiredTools:['get_accounts']}}:{tool_calls:[{function:{name:'get_accounts',arguments:{}}}]}};
+ const {f,page}=await open(t,1280,'jamie@greenlink.demo',{agentModel,now}),before=(await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows;
+ await visit(page,f.baseUrl,'/assistant');await page.fill('#assistant-message','what were my opening and closing balances from 13 november 2026 to 26 november 2026');await page.click('#assistant-form button[type=submit]');
+ await page.waitFor('!!document.querySelector(".from-assistant")&&!document.querySelector("#assistant-form button[type=submit]").disabled');
+ const text=await page.evaluate('document.querySelector(".from-assistant:last-child").textContent');assert.match(text,/Opening balance across your accounts/);assert.match(text,/Closing balance across your accounts/);assert.match(text,/2026-11-13 to 2026-11-26/);assert.match(text,/Verified bank records/);assert.match(text,/AI wording was not used/);assert.doesNotMatch(text,/999999|888888|safety check|withheld|OpenAI assistant/);
+ assert.equal(await page.evaluate('document.querySelectorAll(".from-assistant:last-child details[open]").length'),0);assert.deepEqual((await f.db.query('SELECT id,balance_cents FROM accounts ORDER BY id')).rows,before);assert.deepEqual(page.errors,[]);
+});
+
 test('General banking explanations are labelled on desktop and support a simple contextual follow-up',async t=>{
  const agentModel={mode:'openai',model:'controlled-openai',inspect:async()=>({available:true}),chat:async()=>({role:'assistant',content:'Liquidity means having readily available funds to meet business obligations.'})};
  const {f,page}=await open(t,1280,'alex@greenlink.demo',{agentModel});

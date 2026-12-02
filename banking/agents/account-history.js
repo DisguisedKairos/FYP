@@ -62,4 +62,22 @@ async function search(db,user,args,message,{now=Date.now}={}){
       ...result.transactions.map(t=>({title:t.description,amountCents:t.amountCents,status:t.status,date:filters.dateBasis==='activity'?t.completedAt||t.requestedAt:t.createdAt,detail:t.counterparty}))],
     actions:[{type:'navigate',page:'activity',label:'View matching transactions',filters}]};
 }
-module.exports={balances,search};
+function balanceDisplay(results){
+  // This is an application caption for already retrieved ledger cards, not a
+  // substitute model assessment. Never recover a partial or unrelated result.
+  if(!Array.isArray(results)||results.length!==1||!results[0]||!['get_accounts','get_finance_report'].includes(results[0].tool))return null;
+  const {tool,value}=results[0];
+  if(!value||value.needsClarification||value.complete===false||value.period?.timeZone!=='Asia/Singapore'||!Array.isArray(value.accounts)||!value.accounts.length||!Array.isArray(value.items))return null;
+  try{const range=history.dateRange(new URLSearchParams(value.period));if(range.from!==value.period.from||range.to!==value.period.to)return null;}catch{return null;}
+  let opening=0n,closing=0n;
+  for(const a of value.accounts){
+    if(!a||!Number.isSafeInteger(a.openingBalanceCents)||a.openingBalanceCents<0||!Number.isSafeInteger(a.closingBalanceCents)||a.closingBalanceCents<0||a.balanceChangeCents!==a.closingBalanceCents-a.openingBalanceCents)return null;
+    opening+=BigInt(a.openingBalanceCents);closing+=BigInt(a.closingBalanceCents);
+  }
+  if(opening>BigInt(Number.MAX_SAFE_INTEGER)||closing>BigInt(Number.MAX_SAFE_INTEGER))return null;
+  const metrics=tool==='get_accounts'?[['Opening balance across your accounts',opening],['Closing balance across your accounts',closing],['Balance change during the period',closing-opening]]:[['Period opening balance',opening],['Period closing balance',closing],['Period balance change',closing-opening]];
+  if(metrics.some(([title,cents])=>{const cards=value.items.filter(item=>item?.title===title);return cards.length!==1||cards[0].amountCents!==Number(cents);}))return null;
+  if(tool==='get_finance_report'&&(!value.totals||value.totals.openingBalanceCents!==Number(opening)||value.totals.closingBalanceCents!==Number(closing)||value.totals.balanceChangeCents!==Number(closing-opening)))return null;
+  return 'Your verified opening and closing balances for the selected period are shown below. They reflect settled entries only; current available funds are shown separately when included in the report. [E1]';
+}
+module.exports={balances,search,balanceDisplay};

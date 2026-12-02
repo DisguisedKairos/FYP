@@ -31,6 +31,8 @@ The fraud request sends payment type, amount, available balance, internal-payee 
 
 Tool schemas are strict. Optional tool fields are nullable on the API boundary and validated again by the application. Read tools enforce ownership and bank roles. The model has no payment execution, approval, rule edit or ledger repair tool. Payment drafts remain bound to explicit user details and need ordinary password authorization. Deterministic financial rules, row locks, integer cents, replay protection and independent human review remain active.
 
+Historical balance enquiries keep their verified ledger cards if a completed lookup succeeds but repeated model wording contains rejected numerical claims or unresolved amounts. The application checks that the opening, closing and change cards agree with the retrieved account balances, then labels the result **Verified bank records**. It does not reuse rejected prose or invent a replacement AI assessment. The AI audit records this display recovery and its original validation reason. Incomplete lookups, unrelated tasks and unavailable inference do not qualify for this recovery.
+
 Fraud output must be completed JSON with a score from 0 to 94 and supported evidence codes. A score at least 65 must cite a substantial suspicious pattern and requests human review. Refusals, incomplete/malformed output, quota errors and outages fail closed without moving funds or returning an invented score. Scores are qualitative indicators, not validated fraud probabilities.
 
 ## Audit and verification

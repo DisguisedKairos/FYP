@@ -120,6 +120,38 @@ test('Report month labels must belong to the retrieved period and cannot hide fi
  assert.ok(narrativeIssue('Your October 2026 report is ready [E1].',null,{...options,results:[{tool:'get_banking_context',value:{period:{from:'2026-10-01',to:'2026-10-31'}}}]}));
 });
 
+pg('Historical balance facts remain available when numerical wording corrections cannot be accepted',async t=>{
+ const now=()=>Date.parse('2026-12-02T07:04:00Z'),f=await fixture(t,{http:false,now}),user=await actor(f.db),before=await balances(f.db);
+ for(const name of ['get_accounts','get_finance_report']){
+  let calls=0;const result=await createAgents({db:f.db,now,model:model(async()=>++calls===1?tool(name):{content:'Your opening balance was SGD 999999 and your closing balance was SGD 888888 [E1].',intent:{mode:'banking_evidence',requiresResearch:false,requiredTools:[name]}})}).execute(user,'assistant',{message:'what were my opening and closing balances from 13 november 2026 to 26 november 2026'});
+  assert.equal(calls,4);assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);assert.equal(result.answerContext,'verified_balance_records');assert.equal(result.aiAudit.narrativeRecovery.method,'verified_historical_balance_cards');assert.match(result.aiAudit.narrativeRecovery.reason,/Numerical AI claims/);assert.doesNotMatch(result.reply,/999999|888888|withheld|safety check/);
+  assert.ok(result.items.some(i=>/opening balance/i.test(i.title)&&Number.isSafeInteger(i.amountCents)));assert.ok(result.items.some(i=>/closing balance/i.test(i.title)&&Number.isSafeInteger(i.amountCents)));
+  const detail=await createAgents({db:f.db,now}).detail(user,result.runId),value=detail.steps[0].result;assert.equal(value.period.from,'2026-11-13');assert.equal(value.period.to,'2026-11-26');assert.deepEqual(await balances(f.db),before);
+ }
+});
+
+test('Verified balance display requires complete matching ledger cards and rejects mixed or inconsistent results',()=>{
+ const {balanceDisplay}=require('../banking/agents/account-history'),value={period:{from:'2026-11-13',to:'2026-11-26',timeZone:'Asia/Singapore'},accounts:[{openingBalanceCents:10000,closingBalanceCents:12500,balanceChangeCents:2500}],items:[{title:'Opening balance across your accounts',amountCents:10000},{title:'Closing balance across your accounts',amountCents:12500},{title:'Balance change during the period',amountCents:2500}]},results=[{tool:'get_accounts',value}];
+ assert.match(balanceDisplay(results),/verified opening and closing balances/);
+ for(const invalid of [undefined,[],[null],[{tool:'search_transactions',value}],[...results,{tool:'get_schedules',value:{}}]])assert.equal(balanceDisplay(invalid),null);
+ for(const change of [{period:undefined},{period:{...value.period,to:'2026-11-31'}},{period:{...value.period,timeZone:'UTC'}},{accounts:[]},{needsClarification:true},{complete:false},{accounts:[{openingBalanceCents:10000,closingBalanceCents:12500,balanceChangeCents:999}]},{accounts:[{openingBalanceCents:Number.MAX_SAFE_INTEGER+1,closingBalanceCents:12500,balanceChangeCents:0}]},{items:value.items.slice(0,2)},{items:[...value.items,value.items[0]]},{items:value.items.map(i=>({...i,amountCents:0}))}])assert.equal(balanceDisplay([{tool:'get_accounts',value:{...value,...change}}]),null);
+});
+
+test('Historical balance wording cannot replace a currency amount with qualitative filler',()=>{
+ const options={evidence,requireCitations:true,results:[{tool:'get_accounts',value:{period:{from:'2026-11-13',to:'2026-11-26'}}}]};
+ for(const text of ['Your opening balance was SGD revenue shown in the application cards [E1].','Your closing balance is S$ amount shown below [E1].','Your opening balance across the accounts was [E1]. Your closing balance was [E1].','Your opening and closing balances were [E1].'])assert.match(narrativeIssue(text,null,options),/unresolved balance amount/);
+ assert.equal(narrativeIssue('Your opening balance is shown in SGD in the application cards [E1].',null,options),null);
+});
+
+pg('Historical balance recovery cannot replace an unfulfilled chart request or accept an execution claim',async t=>{
+ const now=()=>Date.parse('2026-12-02T07:04:00Z'),f=await fixture(t,{http:false,now}),user=await actor(f.db),before=await balances(f.db);
+ for(const [message,content] of [['Show a chart of my opening and closing balances from 13 November 2026 to 26 November 2026.','Your opening balance was SGD 999 [E1].'],['Show my opening and closing balances from 13 November 2026 to 26 November 2026.','I have approved the transfer [E1].']]){
+  const result=await createAgents({db:f.db,now,model:model(async messages=>messages.some(m=>m.role==='tool')?{content,intent:{mode:'banking_evidence',requiresResearch:false,requiredTools:['get_accounts']}}:tool('get_accounts'))}).execute(user,'assistant',{message});
+  assert.equal(result.narrativeWithheld,true);assert.equal(result.answerContext,undefined);assert.equal(result.aiAudit.narrativeRecovery,undefined);
+ }
+ assert.deepEqual(await balances(f.db),before);
+});
+
 test('Historical date captions accept only retrieved report endpoints in supported date formats',()=>{
  const options={evidence,requireCitations:true,results:[{tool:'get_accounts',value:{period:{from:'2026-11-01',to:'2026-11-25'}}}]};
  for(const dates of ['2026-11-01 to 2026-11-25','1 November 2026 to 25 November 2026','November 1 to 25, 2026','1–25 November 2026','01/11/2026 to 25/11/2026','1 Nov to 25 Nov 2026'])assert.equal(narrativeIssue('Your opening and closing balances from '+dates+' are shown below [E1].',null,options),null,dates);

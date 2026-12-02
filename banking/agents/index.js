@@ -626,6 +626,12 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
           }
         }
       }
+      if(narrativeProblem&&kind==='assistant'&&!generalAnswer&&!relevanceIssue(message,results,responseIntent)&&/^(?:Numerical AI claims|Written numerical claims|The answer contains an unresolved (?:placeholder|balance amount))/.test(narrativeProblem)){
+        const caption=accountHistory.balanceDisplay(results);
+        if(caption&&!narrativeIssue(caption,report,{results,evidence:references(id,results),requireCitations:true})){
+          narrativeRecovery={method:'verified_historical_balance_cards',reason:narrativeProblem};reply=caption;narrativeProblem=null;
+        }
+      }
       if(narrativeProblem)reply='The AI narrative failed a financial safety check and has been withheld. Use the authoritative tool evidence and ordinary banking review screens.';
       if(kind==='assistant'){
         reply=assistantParagraphs(reply);
@@ -663,6 +669,7 @@ function createAgents({db,now=Date.now,model=createOpenAIModel(),marketContext=c
       }
       if(!report)report={title:'Business banking enquiry',reply,actions:[],items:[]};
       if(results.length)report={...report,evidenceReferences:references(id,results)};
+      if(narrativeRecovery?.method==='verified_historical_balance_cards')report.answerContext='verified_balance_records';
       if(narrativeProblem)report={...report,narrativeWithheld:true,narrativeIssue:narrativeProblem};
       report={...report,aiAudit:{provider:engine,model:model.model || null,promptSha256,modelRequests:attempt,outcome:narrativeProblem?'withheld':clarification?'help_without_banking_claims':generalAnswer?'general_banking_context':'validated_evidence',reason:narrativeProblem || null,...(responseIntent?{intent:responseIntent}:{}),...(narrativeRecovery?{narrativeRecovery}:{})}};
       await db.transaction(async client=>{
