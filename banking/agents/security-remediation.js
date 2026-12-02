@@ -20,6 +20,7 @@ const SEVERITIES = [
 ];
 
 const MAX_FINDINGS = 5000;
+const GITLEAKS_FINDINGS_EXIT_CODE = 3;
 
 const SCANNERS = {
   npm_audit: 'npmAudit',
@@ -29,7 +30,7 @@ const SCANNERS = {
 
 const AGENT_TOOLS = [
   ['npm_audit', 'Check installed production npm dependencies for vulnerabilities'],
-  ['gitleaks_scan', 'Find exposed credentials in tracked Git history'],
+  ['gitleaks_scan', 'Find exposed credentials in tracked files and Git history'],
   ['semgrep_scan', 'Find insecure source-code patterns'],
   ['verify_tests', 'Run the Security Remediation Agent unit tests']
 ].map(([name, description]) => ({
@@ -238,7 +239,7 @@ function fromGitleaks(report) {
     severity: 'CRITICAL',
 
     location: [
-      item.File,
+      String(item.File ?? '').replaceAll('\\', '/').replace(/^\.\//, ''),
       item.StartLine
     ].filter(Boolean).join(':'),
 
@@ -257,20 +258,28 @@ function fromSemgrep(report) {
     );
   }
 
-  return report.results.map(item => ({
-    source: 'Semgrep',
-    id: item.check_id || 'rule',
-    type: 'insecure_code',
-    severity: item.extra?.severity,
+  return report.results.map(item => {
+    const weaknesses = [].concat(item.extra?.metadata?.cwe ?? []);
+    const hardcodedCredential = weaknesses.some(cwe =>
+      typeof cwe === 'string' && /^CWE-(259|321|798)\b/i.test(cwe)
+    );
 
-    location: [
-      item.path,
-      item.start?.line
-    ].filter(Boolean).join(':'),
+    return {
+      source: 'Semgrep',
+      id: item.check_id || 'rule',
+      type: hardcodedCredential ? 'secret_leak' : 'insecure_code',
+      severity: item.extra?.severity,
 
-    description:
-      'Static analysis rule matched; review the scanner finding.'
-  }));
+      location: [
+        item.path,
+        item.start?.line
+      ].filter(Boolean).join(':'),
+
+      description: hardcodedCredential
+        ? 'Possible exposed credential.'
+        : 'Static analysis rule matched; review the scanner finding.'
+    };
+  });
 }
 
 // --------------------------------------------------
@@ -442,6 +451,59 @@ function runSecurityAgent({
 // Run individual security scanner
 // --------------------------------------------------
 
+function runGitleaks(mode, root, output, env) {
+  const result = executeCommand(
+    process.platform === 'win32' ? 'gitleaks.exe' : 'gitleaks',
+    [
+      mode,
+      '--redact=100',
+      '--ignore-gitleaks-allow',
+      '--exit-code', String(GITLEAKS_FINDINGS_EXIT_CODE),
+      '--report-format', 'json',
+      '--report-path', output,
+      '.'
+    ],
+    root,
+    env
+  );
+
+  if (result.error || ![0, GITLEAKS_FINDINGS_EXIT_CODE].includes(result.status)) {
+    return { error: `Gitleaks ${mode} scan failed (${result.error || result.status})` };
+  }
+
+  const report = fs.existsSync(output)
+    ? maybeParseJson(fs.readFileSync(output, 'utf8'))
+    : null;
+  const foundLeaks = result.status === GITLEAKS_FINDINGS_EXIT_CODE;
+  if (!Array.isArray(report) || (report.length > 0) !== foundLeaks) {
+    return { error: `Gitleaks ${mode} report missing, invalid, or inconsistent` };
+  }
+
+  return { findings: fromGitleaks(report) };
+}
+
+function scanGitSecrets(root, env, directory) {
+  const history = runGitleaks('git', root, path.join(directory, 'history.json'), env);
+
+  // CI checks out the files under review into the index. A private copy
+  // keeps local ignored credentials and generated files out of the scan.
+  const snapshot = path.join(directory, 'tracked');
+  fs.mkdirSync(snapshot);
+  const prefix = snapshot.split(path.sep).join('/') + '/';
+  const checkout = executeCommand('git', ['checkout-index', '--all', `--prefix=${prefix}`], root, env);
+  const current = checkout.error || checkout.status !== 0
+    ? { error: `Could not copy tracked files for Gitleaks (${checkout.error || checkout.status})` }
+    : runGitleaks('dir', snapshot, path.join(directory, 'tracked.json'), env);
+
+  const error = [history.error, current.error].filter(Boolean).join('. ');
+  return {
+    tool: 'gitleaks_scan',
+    status: error ? 'failed' : 'passed',
+    error: error || undefined,
+    findings: [...(history.findings || []), ...(current.findings || [])]
+  };
+}
+
 function scanTool(
   name,
   root = ROOT,
@@ -499,43 +561,7 @@ function scanTool(
     // ----------------------------------------------
 
     } else if (name === 'gitleaks_scan') {
-      const output = path.join(dir, 'gitleaks.json');
-
-      result = executeCommand(
-        windows ? 'gitleaks.exe' : 'gitleaks',
-        [
-          'git',
-          '--redact',
-          '--report-format',
-          'json',
-          '--report-path',
-          output,
-          root
-        ],
-        root,
-        env
-      );
-
-      const hasReport = fs.existsSync(output);
-      data = hasReport
-        ? maybeParseJson(fs.readFileSync(output, 'utf8'))
-        : null;
-
-      // Gitleaks may not create a report when no
-      // findings are detected.
-      if (result.status === 0 && !hasReport) {
-        data = [];
-      }
-
-      if (!Array.isArray(data) || (result.status === 1 && data.length === 0)) {
-        return {
-          tool: name,
-          status: 'failed',
-          error: 'Gitleaks report missing, invalid, or inconsistent with its exit status'
-        };
-      }
-
-      findings = fromGitleaks(data);
+      return scanGitSecrets(root, env, dir);
 
     // ----------------------------------------------
     // Semgrep
@@ -628,9 +654,8 @@ function scanTool(
       throw new Error('Tool is not allowlisted.');
     }
 
-    // npm audit and Gitleaks may return exit code 1
-    // when findings are detected.
-    // Semgrep should normally return 0.
+    // npm audit may return exit code 1 when it detects findings.
+    // Semgrep should return 0.
 
     if (
       result.error ||

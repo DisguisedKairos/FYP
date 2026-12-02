@@ -8,11 +8,12 @@ const { createAuth } = require('../banking/auth');
 
 const PASSWORD = 'Greenlink123!';
 const ORIGIN = 'https://bank.example.test';
+const RFC6238_SHA1_SEED = totp.base32(Buffer.from('12345678901234567890', 'ascii'));
 const pgTest = (name, work) => test(name, { skip: !process.env.TEST_DATABASE_URL && 'Set TEST_DATABASE_URL to run PostgreSQL TOTP integration tests.' }, work);
 const failure = status => error => error.status === status;
 
 test('DFT TOTP matches RFC6238 SHA-1 vectors and preserves leading zeroes', () => {
-  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  const secret = RFC6238_SHA1_SEED;
   for (const [seconds, code] of [[59, '94287082'], [1111111109, '07081804'], [1111111111, '14050471'], [1234567890, '89005924'], [2000000000, '69279037'], [20000000000, '65353130']]) {
     assert.equal(totp.codeForCounter(secret, Math.floor(seconds / 30), 8), code);
   }
@@ -20,7 +21,7 @@ test('DFT TOTP matches RFC6238 SHA-1 vectors and preserves leading zeroes', () =
 });
 
 test('DFT TOTP accepts only a one-step clock tolerance and rejects previously consumed counters', () => {
-  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', counter = 60000000, now = counter * totp.PERIOD_MS;
+  const secret = RFC6238_SHA1_SEED, counter = 60000000, now = counter * totp.PERIOD_MS;
   for (const offset of [-1, 0, 1]) {
     const code = totp.codeForCounter(secret, counter + offset);
     assert.equal(totp.verifyCode(secret, code, { now }), counter + offset);

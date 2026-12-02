@@ -2,7 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { randomBytes } = require('node:crypto');
 const { classify, redact, createReport, extractReportSections, evidence, runAgent } = require('../deploy/failure-triage');
+
+const fakeApiKey = `sk-proj-${randomBytes(12).toString('hex')}`;
 
 test('classifies PostgreSQL failures and suggests database checks', () => {
   const classifications = classify('ECONNREFUSED 127.0.0.1:5432 PostgreSQL database check failed');
@@ -82,7 +85,7 @@ test('agent is disabled when model configuration is absent', async () => {
 
 test('redacts common secrets, private data and credential-bearing URLs', () => {
   const text = redact([
-    'OPENAI_API_KEY="sk-proj-0123456789abcdef0123456789"',
+    `OPENAI_API_KEY="${fakeApiKey}"`,
     'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature',
     'SERVICE_TOKEN=abcdef github_pat_123456',
     'contact user@example.com',
@@ -101,7 +104,7 @@ test('agent redacts logs sent to the model and secrets returned in its report', 
     return { ok: true, status: 200, json: async () => ({ choices: [{ message: { role: 'assistant', content: '## Agent report\n\nLeaked password=hunter2.' } }] }) };
   };
   try {
-    const report = await runAgent('npm run check failed\nOPENAI_API_KEY=sk-proj-0123456789abcdef0123456789', { conclusion: 'failure' }, {
+    const report = await runAgent(`npm run check failed\nOPENAI_API_KEY=${fakeApiKey}`, { conclusion: 'failure' }, {
       AGENTIC_TRIAGE_ENDPOINT: 'https://models.github.ai/inference/chat/completions',
       AGENTIC_TRIAGE_TOKEN: 'test-token',
       AGENTIC_TRIAGE_MODEL: 'test-model'
