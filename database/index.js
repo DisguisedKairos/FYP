@@ -33,7 +33,27 @@ function createDatabase({ connectionString = process.env.DATABASE_URL, poolOptio
       throw error;
     } finally { client.release(connectionErrors.has(client)); }
   }
+  async function migrationFiles() {
+    const directory = path.join(__dirname, 'migrations');
+    return Promise.all((await readdir(directory)).filter(name => /^\d+.*\.sql$/.test(name)).sort().map(async name => {
+      const sql = (await readFile(path.join(directory, name), 'utf8')).replace(/\r\n/g, '\n');
+      return { name, sql, checksum: createHash('sha256').update(sql).digest('hex') };
+    }));
+  }
+  const changedMigration = name => Object.assign(new Error(`Applied migration changed: ${name}`), { code: 'MIGRATION_CHANGED' });
   async function migrate() {
+    const files = await migrationFiles();
+    // A fully installed schema is verified with one read and no lock, so
+    // concurrent cold starts do not queue behind each other on a distant
+    // database. Anything pending falls through to the serialized path below.
+    let applied = null;
+    try { applied = new Map((await query('SELECT name,checksum FROM schema_migrations')).rows.map(row => [row.name, row.checksum])); }
+    catch (error) { if (error.code !== '42P01') throw error; }
+    if (applied && files.every(file => applied.has(file.name))) {
+      const changed = files.find(file => applied.get(file.name) !== file.checksum);
+      if (changed) throw changedMigration(changed.name);
+      return;
+    }
     return transaction(async client => {
       // Serialize one schema's migrations without blocking independent schemas
       // in the same development/test database.
@@ -42,12 +62,9 @@ function createDatabase({ connectionString = process.env.DATABASE_URL, poolOptio
       if (!(await client.query("SELECT to_regclass('schema_migrations') AS relation")).rows[0].relation) {
         await client.query('CREATE TABLE schema_migrations(name TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
       }
-      const directory = path.join(__dirname, 'migrations');
-      for (const name of (await readdir(directory)).filter(name => /^\d+.*\.sql$/.test(name)).sort()) {
-        const sql = (await readFile(path.join(directory, name), 'utf8')).replace(/\r\n/g, '\n');
-        const checksum = createHash('sha256').update(sql).digest('hex');
-        const previous = (await client.query('SELECT checksum FROM schema_migrations WHERE name=$1', [name])).rows[0];
-        if (previous) { if (previous.checksum !== checksum) throw Object.assign(new Error(`Applied migration changed: ${name}`), { code: 'MIGRATION_CHANGED' }); continue; }
+      const installed = new Map((await client.query('SELECT name,checksum FROM schema_migrations')).rows.map(row => [row.name, row.checksum]));
+      for (const { name, sql, checksum } of files) {
+        if (installed.has(name)) { if (installed.get(name) !== checksum) throw changedMigration(name); continue; }
         if (!(await client.query("SELECT has_schema_privilege(current_user,current_schema(),'CREATE') AS allowed")).rows[0].allowed) {
           throw Object.assign(new Error(`Database migration required: ${name}. Run npm run db:migrate with the migration credentials first.`), { code: 'MIGRATION_REQUIRED' });
         }
