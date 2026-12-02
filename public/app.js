@@ -145,6 +145,7 @@ document.addEventListener('click',async event => {
     switch (control.dataset.action) {
       case 'ai-audit-prev': await loadAiAudit({page:(state.aiAudit?.page || 1)-1}); break;
       case 'ai-audit-next': await loadAiAudit({page:(state.aiAudit?.page || 1)+1}); break;
+      case 'ai-audit-type': await loadAiAudit({type:control.dataset.auditType}); break;
       case 'ai-audit-download': downloadAiAudit(); break;
       case 'auth-switch': switchAuth(); break;
       case 'business-advisory': await openBusinessAdvisory(); break;

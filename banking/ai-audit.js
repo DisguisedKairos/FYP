@@ -51,8 +51,13 @@ async function list(db,user,params=new URLSearchParams(),{now=Date.now}={}){
     const cte='WITH records AS ('+union+"), filtered AS (SELECT * FROM records WHERE ($5='all' OR kind=$5) AND (id || ' ' || title || ' ' || COALESCE(reference,'')) ILIKE $6 ESCAPE '\\') ";
     const total=Number((await client.query(cte+'SELECT count(*) AS total FROM filtered',values)).rows[0].total);
     const rows=(await client.query(cte+'SELECT * FROM filtered ORDER BY created_at DESC,kind,id DESC LIMIT $7 OFFSET $8',[...values,p.pageSize,(p.page-1)*p.pageSize])).rows;
+    // Per-type counts for the same period and search (ignoring the type filter) so every type stays selectable.
+    const searched='WITH records AS ('+union+"), searched AS (SELECT * FROM records WHERE (id || ' ' || title || ' ' || COALESCE(reference,'')) ILIKE $5 ESCAPE '\\') ";
+    const counts=(await client.query(searched+"SELECT kind,count(*)::int AS total,count(score)::int AS scored,count(*) FILTER (WHERE decision IN ('review','block','flagged','referred') OR status IN ('failed','incomplete'))::int AS attention FROM searched GROUP BY kind",[current.id,staff,p.from,p.to,values[5]])).rows;
+    const summary={total:0,scored:0,attention:0,byKind:Object.fromEntries([...kinds].map(kind=>[kind,{total:0,scored:0,attention:0}]))};
+    for(const c of counts){summary.byKind[c.kind]={total:c.total,scored:c.scored,attention:c.attention};summary.total+=c.total;summary.scored+=c.scored;summary.attention+=c.attention;}
     return {entries:rows.map(r=>({kind:r.kind,id:r.id,title:r.title,status:r.status,provider:r.provider,model:r.model,score:r.score,decision:r.decision,reference:r.reference,createdAt:iso(r.created_at)})),
-      pagination:{page:p.page,pageSize:p.pageSize,total,totalPages:Math.ceil(total/p.pageSize)},filters:{type:p.type,q:p.q,days:p.days},
+      pagination:{page:p.page,pageSize:p.pageSize,total,totalPages:Math.ceil(total/p.pageSize)},filters:{type:p.type,q:p.q,days:p.days},summary,
       scope:staff?'Bank-wide payment and monitoring records; only your own assistant and insight runs.':'Only your own assistant, insight and outgoing-payment records.',
       explanation:'Recorded evidence, model request metadata and guardrail outcomes. Hidden model reasoning and raw chat prompts are not recorded.'};
   },{isolation:'REPEATABLE READ',readOnly:true});

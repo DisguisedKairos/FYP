@@ -121,3 +121,13 @@ pg('AI audit authorization uses the current database role and rejects forged or 
  await assert.rejects(audit.detail(f.db,previous,'agent',randomUUID()),error=>error.status===403);
  assert.equal((await own.request('/api/ai-audit')).status,403);
 });
+
+pg('AI audit summary counts each record type for the period and search without applying the type filter',async t=>{
+ const f=await fixture(t,{agentModel:controlled}),{own,staff}=await clients(f);
+ assert.equal((await post(staff,'Check my balance')).status,200);const id=await payment(own);
+ const all=await staff.request('/api/ai-audit');assert.equal(all.status,200);const s=all.data.summary;
+ assert.equal(s.total,all.data.pagination.total);assert.deepEqual(Object.keys(s.byKind).sort(),['agent','failure','monitoring','news','payment']);
+ assert.equal(s.byKind.agent.total,1);assert.equal(s.byKind.agent.scored,0);assert.equal(s.byKind.payment.total,1);assert.equal(s.byKind.payment.scored,1);assert.equal(s.byKind.payment.attention,0);
+ const typed=await staff.request('/api/ai-audit?type=payment');assert.equal(typed.data.pagination.total,1);assert.equal(typed.data.summary.byKind.agent.total,1,'the type filter must not hide other types');
+ const searched=await staff.request('/api/ai-audit?q='+id);assert.equal(searched.data.summary.total,searched.data.pagination.total);assert.equal(searched.data.summary.byKind.agent.total,0);
+});
