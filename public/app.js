@@ -68,6 +68,8 @@ document.addEventListener('submit',async event => {
   event.preventDefault();
   if (form.id === 'history-filters') return updateHistoryFilters(form);
   if (!form.reportValidity()) return;
+  // A new attempt replaces any error left from the previous one.
+  const previousError = form.querySelector('.error-message'); if (previousError) previousError.textContent = '';
   if(form.dataset.customForm)return submitCustomSettings(form);
   if(form.id==='assistant-preferences-form')return submitAssistantPreferences(form);
   try {

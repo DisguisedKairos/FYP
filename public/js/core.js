@@ -54,8 +54,13 @@ export const accountById = id => allAccounts().find(account => sameId(account.id
 export const amountDecimal = cents => `${cents < 0 ? '-' : ''}${Math.floor(Math.abs(cents) / 100)}.${String(Math.abs(cents) % 100).padStart(2, '0')}`;
 export function parseAmount(value) {
   const raw = String(value ?? '').trim();
-  if (!/^\d{1,11}(?:\.\d{1,2})?$/.test(raw)) throw new Error('Enter an amount with no more than two decimal places.');
+  // Name the actual problem so a minus sign or letters are not reported as a decimal-place error.
+  if (!raw) throw new Error('Enter an amount.');
+  if (raw.startsWith('-')) throw new Error('Enter a positive amount.');
+  if (!/^\d+(?:\.\d+)?$/.test(raw)) throw new Error('Enter the amount in digits, for example 125.50.');
   const [whole, fraction = ''] = raw.split('.');
+  if (fraction.length > 2) throw new Error('Enter an amount with no more than two decimal places.');
+  if (whole.length > 11) throw new Error('Enter a positive amount within the supported limit.');
   const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));
   if (cents < 1n || cents > 9000000000000n) throw new Error('Enter a positive amount within the supported limit.');
   return Number(cents);

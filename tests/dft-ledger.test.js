@@ -238,3 +238,13 @@ pgTest('DFT a payment completed during replay lookup returns its receipt without
   assert.equal(await f.balance(f.source),997500);
   assert.equal(Number((await f.db.query('SELECT count(*) FROM requests')).rows[0].count),1);
 });
+
+test('Client amount validation names the actual problem with the entered amount', () => {
+  const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+  const source = fs.readFileSync(path.join(__dirname, '../public/js/core.js'), 'utf8');
+  const fn = source.match(/export function parseAmount\(value\) \{[\s\S]*?\n\}/)[0].replace('export ', '');
+  const context = {}; vm.runInNewContext(fn + ';globalThis.parseAmount=parseAmount;', context);
+  const message = value => { try { context.parseAmount(value); return null; } catch (error) { return error.message; } };
+  assert.equal(context.parseAmount('125.50'), 12550); assert.equal(context.parseAmount(' 7 '), 700); assert.equal(context.parseAmount('90000000000.00'), 9000000000000);
+  for (const [value, expected] of [['', /Enter an amount/], ['-5', /positive amount/], ['abc', /in digits/], ['1e3', /in digits/], ['1,000', /in digits/], ['1.', /in digits/], ['1.234', /two decimal places/], ['0', /supported limit/], ['123456789012', /supported limit/], ['90000000000.01', /supported limit/]]) assert.match(message(value), expected, JSON.stringify(value));
+});

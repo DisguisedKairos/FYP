@@ -176,7 +176,11 @@ test('desktop registration, savings management, authorized money movement and ac
     await nav(page, 'payments'); await page.select('#fromAccountId', main.id); await page.select('#billerId', 'sp-services'); await page.fill('#reference', 'QA-BILL-001');
     await page.fill('#amount', '9999999.00'); await submit(page, '#money-form');
     await page.waitFor('document.querySelector("#form-error").textContent.includes("available balance")', 'insufficient funds validation');
-    await page.fill('#amount', '86.42'); await submit(page, '#money-form'); await confirm(page, 'Bill payment complete.');
+    await page.fill('#amount', '-5'); await submit(page, '#money-form');
+    await page.waitFor('document.querySelector("#form-error").textContent.includes("positive amount")', 'a negative amount names the actual problem');
+    await page.fill('#amount', '86.42'); await submit(page, '#money-form'); await page.waitFor(exists('#confirm-money-form'), 'bill review');
+    assert.equal(await text(page, '#form-error'), '', 'a corrected entry clears the earlier error');
+    await confirm(page, 'Bill payment complete.');
     assert.match(await text(page, '#modal'), /QA-BILL-001/); await done(page);
     assert.equal(totalBalance(await snapshot(page)), totalBalance(before) - 567 - 8642);
 
