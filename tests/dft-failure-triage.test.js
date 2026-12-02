@@ -7,24 +7,24 @@ const { classify, redact, createReport, extractReportSections, evidence, runAgen
 
 const fakeApiKey = `sk-proj-${randomBytes(12).toString('hex')}`;
 
-test('classifies PostgreSQL failures and suggests database checks', () => {
+test('recognizes PostgreSQL errors', () => {
   const classifications = classify('ECONNREFUSED 127.0.0.1:5432 PostgreSQL database check failed');
   assert.ok(classifications.some(item => item.id === 'postgres'));
 });
 
-test('classifies Compose failures before generic unknown failures', () => {
+test('recognizes Docker Compose errors', () => {
   const classifications = classify('docker compose up failed because the container exited');
   assert.ok(classifications.some(item => item.id === 'compose'));
 });
 
-test('redacts database URLs and credential assignments', () => {
+test('hides secrets in database URLs and settings', () => {
   const text = redact('postgresql://owner:secret@db/greenlink SERVICE_TOKEN=abcdef github_pat_123456');
   assert.doesNotMatch(text, /secret/);
   assert.doesNotMatch(text, /github_pat_/);
   assert.match(text, /SERVICE_TOKEN=\[redacted\]/);
 });
 
-test('creates an actionable report without raw secrets', () => {
+test('creates a useful report without showing secrets', () => {
   const report = createReport({ log: 'npm test failed: AssertionError\npostgresql://owner:secret@db/greenlink' });
   assert.match(report, /### Likely cause areas/);
   assert.match(report, /npm test/);
@@ -35,7 +35,51 @@ test('creates an actionable report without raw secrets', () => {
   assert.deepEqual([...report.matchAll(/^### /gm)].map(match => match[0]), ['### ', '### ', '### ']);
 });
 
-test('keeps only the three requested sections from an agent report', () => {
+test('uses the failed step and log to find the problem', () => {
+  const report = createReport({
+    run: {
+      conclusion: 'failure',
+      jobs: [{
+        name: 'Banking, security, browser and fraud tests',
+        conclusion: 'failure',
+        steps: [
+          { name: 'Run npm run test:browser', conclusion: 'failure' }
+        ]
+      }]
+    },
+    log: 'Run npm run test:browser\tError: browser timed out waiting for page'
+  });
+
+  assert.match(report, /Browser workflow failure/);
+  assert.match(report, /Run npm run test:browser/);
+  assert.match(report, /browser timed out waiting for page/);
+  assert.doesNotMatch(report, /Unknown CI failure/);
+});
+
+test('explains cancelled runs without blaming the code', () => {
+  const report = createReport({
+    run: {
+      id: '46302421534',
+      conclusion: 'cancelled',
+      jobs: [{
+        name: 'Banking, security, browser and fraud tests',
+        conclusion: 'cancelled',
+        steps: [
+          { name: 'Run npm run test:browser', conclusion: 'cancelled' }
+        ]
+      }]
+    },
+    log: ''
+  });
+
+  assert.match(report, /Browser workflow failure was cancelled/);
+  assert.match(report, /Run npm run test:browser/);
+  assert.match(report, /does not establish a code defect/);
+  assert.match(report, /gh run view 46302421534 --json jobs/);
+  assert.doesNotMatch(report, /Unknown CI failure/);
+});
+
+test('keeps only the three report sections', () => {
   const report = extractReportSections([
     '# Agent report',
     'Extra introduction',
@@ -61,12 +105,12 @@ test('keeps only the three requested sections from an agent report', () => {
   ].join('\n'));
 });
 
-test('evidence selects unique failure lines', () => {
+test('finds unique error lines', () => {
   const lines = evidence('Build failed\nBuild failed\nTests passed\nAssertionError on result');
   assert.deepEqual(lines, ['Build failed', 'AssertionError on result']);
 });
 
-test('agent returns its final report when the model is configured', async () => {
+test('uses AI when it is configured', async () => {
   const originalFetch = global.fetch;
   global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { role: 'assistant', content: '## Agent report\n\nLikely source failure.' } }] }) });
   try {
@@ -79,11 +123,11 @@ test('agent returns its final report when the model is configured', async () => 
   }
 });
 
-test('agent is disabled when model configuration is absent', async () => {
+test('does not use AI when it is not configured', async () => {
   assert.equal(await runAgent('failed', { conclusion: 'failure' }, {}), null);
 });
 
-test('redacts common secrets, private data and credential-bearing URLs', () => {
+test('hides common secrets and personal information', () => {
   const text = redact([
     `OPENAI_API_KEY="${fakeApiKey}"`,
     'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature',
@@ -96,7 +140,7 @@ test('redacts common secrets, private data and credential-bearing URLs', () => {
   assert.match(text, /email redacted/);
 });
 
-test('agent redacts logs sent to the model and secrets returned in its report', async () => {
+test('hides secrets in logs sent to AI and in its reply', async () => {
   const originalFetch = global.fetch;
   let requestBody;
   global.fetch = async (_url, options) => {
@@ -116,7 +160,7 @@ test('agent redacts logs sent to the model and secrets returned in its report', 
   }
 });
 
-test('agent refuses untrusted endpoints before sending its token', async () => {
+test('does not send a token to an unapproved AI URL', async () => {
   const originalFetch = global.fetch;
   global.fetch = () => { throw new Error('fetch must not be called'); };
   try {
