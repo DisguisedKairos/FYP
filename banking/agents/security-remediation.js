@@ -516,21 +516,22 @@ function scanTool(
         env
       );
 
-      data = fs.existsSync(output)
+      const hasReport = fs.existsSync(output);
+      data = hasReport
         ? maybeParseJson(fs.readFileSync(output, 'utf8'))
         : null;
 
       // Gitleaks may not create a report when no
       // findings are detected.
-      if (result.status === 0 && data === null) {
+      if (result.status === 0 && !hasReport) {
         data = [];
       }
 
-      if (!Array.isArray(data)) {
+      if (!Array.isArray(data) || (result.status === 1 && data.length === 0)) {
         return {
           tool: name,
           status: 'failed',
-          error: 'Gitleaks report missing or invalid'
+          error: 'Gitleaks report missing, invalid, or inconsistent with its exit status'
         };
       }
 

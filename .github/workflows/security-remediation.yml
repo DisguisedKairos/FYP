@@ -1,12 +1,8 @@
-
 name: Security Remediation Agent
 
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
@@ -27,13 +23,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-
-      - name: Install Node dependencies
-        run: npm ci
-
-      - name: Test agent logic
-        run: node --test tests/security-remediation.test.js
 
       - name: Install Gitleaks
         run: |
@@ -49,57 +38,14 @@ jobs:
           echo '/tmp/semgrep-venv/bin' >> "$GITHUB_PATH"
 
       - name: Run security scans and generate report
-        id: scan
-        continue-on-error: true
-        run: node scripts/run-security-agent.js
+        env:
+          SECURITY_REPORT_PATH: ${{ runner.temp }}/security-remediation.json
+        run: node scripts/run-security-agent.js --block-secrets
 
       - name: Upload security report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: security-remediation-report
-          path: reports/security-remediation.json
+          path: ${{ runner.temp }}/security-remediation.json
           if-no-files-found: warn
-
-      - name: Check scan completion
-        if: always()
-        shell: bash
-        run: |
-          node - <<'NODE'
-          const fs = require('node:fs');
-
-          const file = 'reports/security-remediation.json';
-
-          if (!fs.existsSync(file)) {
-            console.error('Security report is missing.');
-            process.exit(1);
-          }
-
-          const report = JSON.parse(fs.readFileSync(file, 'utf8'));
-
-          console.log('Security status:', report.status);
-          console.log('Total findings:', report.totalFindings);
-          console.log('Scanner results:', report.scanStatus);
-
-          const scanners = ['npmAudit', 'gitleaks', 'semgrep'];
-
-          const allPassed = scanners.every(
-            name => report.scanStatus?.[name] === 'passed'
-          );
-
-          const testsPassed = report.verification?.tests === 'passed';
-
-          if (!allPassed || !testsPassed ||
-              report.status === 'INCOMPLETE_SCAN') {
-            console.error('Security scanning or verification failed.');
-            process.exit(1);
-          }
-
-          if (report.totalFindings > 0) {
-            console.warn(
-              'Security findings require review. See the report artifact.'
-            );
-          }
-
-          console.log('Security scanning completed successfully.');
-          NODE

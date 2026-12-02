@@ -23,8 +23,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  security:
+    uses: ./.github/workflows/security-remediation.yml
+
   verify:
     name: Banking, security, browser and fraud tests
+    needs: security
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
