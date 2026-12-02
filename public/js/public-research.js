@@ -18,6 +18,8 @@ function partHtml(part,sources){
  }
  return html+esc(part.text.slice(at));
 }
+// Research text arrives as markdown; show headings and **bold** as emphasis instead of raw symbols. Input is already escaped.
+const markdownLite=html=>html.replace(/^[ \t]*#{1,6}[ \t]+(.+)$/gm,'<strong>$1</strong>').replace(/\*\*([^*\n]+?)\*\*/g,'<strong>$1</strong>');
 function counterpartyHtml(scan,message){
  if(!scan)return '';
  const labels={completed:'Research completed; identity review required',partial:'Partial research; some checks unavailable',unavailable:'Public research unavailable',no_counterparties:'No searchable recent counterparties'};
@@ -37,7 +39,7 @@ function newsInsightsHtml(report,message){
 }
 export function publicResearchHtml(message){
  return newsInsightsHtml(message.newsInsights,message)+counterpartyHtml(message.counterpartyScan,message)+(Array.isArray(message.publicResearch)?message.publicResearch:[]).slice(0,2).map((result,index)=>{
-  const sources=new Map(),text=(result.parts||[]).map(p=>'<p>'+partHtml(p,sources)+'</p>').join('');
+  const sources=new Map(),text=(result.parts||[]).map(p=>'<p>'+markdownLite(partHtml(p,sources))+'</p>').join('');
   for(const source of Array.isArray(result.sources)?result.sources:[])addSource(sources,source?.url,source?.title);
   const list=[...sources].map(([url,title])=>'<li>'+sourceLink(url,title)+'</li>').join('');
   return '<section class="public-research-card" aria-label="Sourced public research"><h3>'+esc(result.title)+'</h3><p class="chart-note">Public sources checked '+fullDate(result.checkedAt)+'. Publication dates appear in the report where available.</p><div class="public-research-text">'+text+'</div><p class="chart-note">'+esc(result.scope)+'</p>'+sourcesHtml(message,'research-'+index,list&&'<ul>'+list+'</ul>')+'</section>';

@@ -100,3 +100,17 @@ test('Counterparty cards show scope, gaps and official links with escaped compan
  const html=context.render({counterpartyScan:{status:'partial',companies:['<img src=x onerror=alert(1)>'],totalCompanyCount:8,omittedCompanyCount:7,period:{days:90},industryTopic:'general business',scope:'Owned scope',failures:[{message:'Official-source check unavailable'}],officialSources:research.OFFICIAL_SOURCES}});
  assert.match(html,/Partial research/);assert.match(html,/7 names were omitted/);assert.match(html,/Official-source check unavailable/);assert.match(html,/&lt;img/);assert.doesNotMatch(html,/<img/);assert.match(html,/noopener noreferrer/);assert.match(html,/sanctions clearance/);
 });
+test('Research cards hide citation markers, show markdown emphasis and list sources in a collapsed dropdown',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+ const source=fs.readFileSync(path.join(__dirname,'../public/js/public-research.js'),'utf8').replace(/^import .*;\r?\n/gm,'').replace(/^export /gm,'');
+ const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const context={esc,fullDate:v=>v,URL};vm.runInNewContext(source+';globalThis.render=publicResearchHtml;',context);
+ const cite='([en.wikipedia.org](https://en.wikipedia.org/wiki/Foo_(bar)))',text='### Update\n**Key point:** <b>supplier</b> risk rose '+cite+'.';
+ const start=text.indexOf(cite),html=context.render({publicResearch:[{title:'Industry news',checkedAt:'2026-12-03',scope:'Scope',parts:[{text,annotations:[{url:'https://en.wikipedia.org/wiki/Foo_(bar)',title:'Foo (bar)',start,end:start+cite.length}]}],sources:[{url:'https://www.csa.gov.sg/',title:'CSA'}]}]});
+ const body=html.match(/<div class="public-research-text">([\s\S]*?)<\/div>/)[1];
+ assert.match(body,/<strong>Update<\/strong>/);assert.match(body,/<strong>Key point:<\/strong>/);assert.match(body,/risk rose\./);assert.doesNotMatch(body,/\]\(https|<a |\*\*|###/);
+ assert.match(body,/&lt;b&gt;supplier/);assert.doesNotMatch(body,/<b>/);
+ const sources=html.match(/<details class="assistant-sources" data-sources-key="research-0">[\s\S]*?<\/details>/)[0];
+ assert.match(sources,/<summary>Sources<\/summary>/);assert.equal((sources.match(/<a /g)||[]).length,2);assert.match(sources,/noopener noreferrer/);
+ assert.doesNotMatch(context.render({publicResearch:[{title:'t',checkedAt:'d',scope:'s',parts:[{text:'x'}]}],sourcesExpanded:{}}),/assistant-sources/);
+});
