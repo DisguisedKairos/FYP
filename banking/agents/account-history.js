@@ -3,11 +3,14 @@
 const history=require('../history');
 const {cents}=require('../ledger');
 const {assertActor}=require('./reports');
-const {requestedPeriod,withoutRecordText}=require('../assistant-period');
+const {requestedPeriod,withoutRecordText,normalizeDurations}=require('../assistant-period');
 const {periodBalances}=require('../account-period-balances');
 const {HttpError}=require('../../models/errors');
 const businesses=require('../business');
 const DAY=86400000;
+// Forward windows ("over the next 30 days", "next month") describe a
+// scheduled-payment projection. Balances for such questions are current ones.
+const FORWARD_WINDOW=/\b(?:next|upcoming|coming|following)\s+(?:\d+\s+)?(?:days?|weeks?|months?)\b/i;
 function rangeFor(message,now,{recordText,company,allowUnbounded=false}={}){
   const period=requestedPeriod(message,{now,recordText,company,allowUnbounded});
   if(!period.from)return null;
@@ -19,7 +22,7 @@ async function balances(db,user,message,{now=Date.now}={}){
   const readTime=now(),readNow=()=>readTime;
   // Undated questions keep the current-balance path. Potential dates need the
   // owned business label excluded before the reporting period is decided.
-  try{if(!rangeFor(message,readNow))return null;}catch{}
+  try{if(!rangeFor(message,readNow))return null;}catch{if(FORWARD_WINDOW.test(normalizeDurations(message)))return null;}
   return history.snapshot(db,async client=>{
     await assertActor(client,user);
     const business=await businesses.own(client,user),range=rangeFor(message,readNow,{company:business?.legalName});

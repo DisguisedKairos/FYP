@@ -307,6 +307,26 @@ pg('A presentation liquidity answer displays its checked period and schedule cou
  assert.ok(result.items.some(item=>item.subtitle==='Scheduled-payment projection'&&typeof item.amountCents==='number'));
 });
 
+pg('A forward scheduled-payment window reads current balances instead of asking for a report period',async t=>{
+ const f=await fixture(t,{http:false}),user=await actor(f.db);
+ for(const [message,days] of [['Can I cover my scheduled payments over the next 30 days?',30],['Do I have enough funds for my scheduled payments over the next 2 weeks?',14],['Can I cover my scheduled payments next month?',30]]){
+  let calls=0;
+  const agents=createAgents({db:f.db,model:provider(async()=>{
+   calls++;
+   if(calls===1)return call('get_accounts');
+   if(calls===2)return call('project_liquidity',{days});
+   return answer('banking_evidence','Current balances and the scheduled-payment scenario are shown below [E1] [E2].',['get_accounts','project_liquidity']);
+  })});
+  const result=await agents.execute(user,'assistant',{message});
+  assert.notEqual(result.title,'Assistant help and clarification',message);assert.equal(result.clarification,undefined,message);
+  assert.ok(!result.items.some(item=>item.title==='Please clarify the report period'),message);
+  assert.ok(result.items.some(item=>item.title==='Scheduled-payment projection period'&&item.value===days+' days'),message);
+ }
+ assert.equal(await require('../banking/agents/account-history').balances(null,user,'Can I cover my scheduled payments over the next 30 days?'),null);
+ const historical=await require('../banking/agents/account-history').balances(f.db,user,'What were my balances over the last 30 days?');
+ assert.ok(historical.period.from,'past rolling windows keep their historical balance period');
+});
+
 pg('Staff presentation replies expose recorded scores, comparison counts and rule-preview coverage in fact cards',async t=>{
  const f=await fixture(t,{http:false}),user=(await f.db.query("SELECT * FROM users WHERE role='admin' ORDER BY id LIMIT 1")).rows[0];
  const id=(await f.db.query('SELECT id FROM transactions WHERE amount_cents<0 ORDER BY requested_at DESC LIMIT 1')).rows[0].id;
