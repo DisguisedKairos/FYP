@@ -13,3 +13,10 @@ d75732d27274bb3752da71d1113f912603ff3529:tests/dft-totp.test.js:generic-api-key:
 d75732d27274bb3752da71d1113f912603ff3529:tests/dft-totp.test.js:generic-api-key:23
 256a90f9c7b91074fcc9722bd2ec425362b46769:tests/dft-totp.test.js:generic-api-key:15
 256a90f9c7b91074fcc9722bd2ec425362b46769:tests/dft-totp.test.js:generic-api-key:23
+
+# Authenticator secrets of the synthetic mfa-tester login, removed from the
+# tree in e2c209d. Both were revoked on 2026-12-02: the stored secrets and
+# recovery codes were deleted (Neon account already retired; local fixture
+# re-enrolls in-app), so these historical values no longer authenticate.
+e876a8804b81555830334f0c3164ef076796336b:data/testing/feature-accounts.json:generic-api-key:7
+e876a8804b81555830334f0c3164ef076796336b:data/testing/neon/feature-accounts.json:generic-api-key:13
