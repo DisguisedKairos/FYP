@@ -14,6 +14,7 @@ export const pages = {
   schedules: { path: '/scheduled-payments', label: 'Scheduled payments', icon: 'calendar' },
   activity: { path: '/activity', label: 'Activity', icon: 'activity' },
   notifications: { path: '/notifications', label: 'Notifications', icon: 'bell' },
+  customers: { path: '/customer-accounts', label: 'Customer accounts', icon: 'wallet', admin: true },
   fraud: { path: '/fraud-monitoring', label: 'Fraud monitoring', icon: 'shield', admin: true },
   rules: { path: '/fraud-rules', label: 'Fraud rules', icon: 'sliders', admin: true },
 };

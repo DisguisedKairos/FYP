@@ -4,7 +4,7 @@
 const TABLES = Object.freeze([
   'accounts', 'assistant_preferences', 'agent_runs', 'agent_tool_calls', 'audit_log', 'auth_attempts', 'billers', 'businesses', 'business_advisory_profiles', 'demo_counterparties',
   'fraud_assessments', 'fraud_cases', 'fraud_monitor_state', 'fraud_screenings', 'fraud_rule_audit', 'fraud_rules', 'fraud_settings',
-  'legacy_imports', 'legacy_service_records', 'mfa_recovery_codes',
+  'legacy_imports', 'legacy_service_records', 'mfa_recovery_codes', 'news_monitoring_runs',
   'notification_outbox', 'notifications', 'payment_bindings', 'requests',
   'scheduled_payment_runs', 'scheduled_payments', 'saved_dashboard_views', 'schema_migrations',
   'sessions', 'transactions', 'user_mfa', 'users',
@@ -46,6 +46,7 @@ async function grantRuntime(client, { ownerRole, appRole }) {
   await client.query(`GRANT INSERT ON fraud_screenings TO ${app}`);
   await client.query(`GRANT INSERT, UPDATE(screening_id,status,score,assigned_to,outcome,review_reason,version,updated_at,resolved_at) ON fraud_cases TO ${app}`);
   await client.query(`GRANT UPDATE(lease_owner,lease_until,next_run_at,last_started_at,last_completed_at,last_error,last_summary) ON fraud_monitor_state TO ${app}`);
+  await client.query(`GRANT INSERT, UPDATE(status,report_json,error_code,completed_at) ON news_monitoring_runs TO ${app}`);
   await client.query(`GRANT INSERT, UPDATE(result_json) ON fraud_assessments TO ${app}`);
   await client.query(`GRANT UPDATE(enabled,threshold,action) ON fraud_rules TO ${app}`);
   await client.query(`GRANT UPDATE(version) ON fraud_settings TO ${app}`);

@@ -1,7 +1,7 @@
 import {state,ui,api,esc,fullDate,sameId,dialog,recoverSession,modal} from './core.js';
 import {heading} from './views.js';
 let generation=0,detailGeneration=0,controller,detailController;
-const labels={agent:'Assistant and insights',payment:'Payment risk',monitoring:'Fraud monitoring',failure:'Failed model request'};
+const labels={agent:'Assistant and insights',payment:'Payment risk',monitoring:'Fraud monitoring',news:'Daily news fraud check',failure:'Failed model request'};
 function current(){return state.aiAudit || (state.aiAudit={page:1,filters:{type:'all',days:'30',q:''},loading:false,error:'',data:null,detail:null});}
 export function cancelAiAuditDetail(){detailGeneration++;detailController?.abort();if(state.aiAudit)state.aiAudit.detail=null;}
 export function cancelAiAudit(){generation++;controller?.abort();cancelAiAuditDetail();}

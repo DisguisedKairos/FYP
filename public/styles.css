@@ -550,3 +550,46 @@ dialog.wide-dialog { width:900px; }
 .txn-dash-hint{margin:-12px 0 20px}
 @media(max-width:1300px){.txn-dash-stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:640px){.txn-dash-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Customer accounts (bank staff) */
+.customer-filters{display:grid;grid-template-columns:minmax(240px,2fr) minmax(180px,1fr) auto;gap:0 16px;align-items:end;padding:18px 22px;margin-bottom:16px}
+.customer-filters .field{min-width:0}
+.customer-filter-actions{padding-bottom:16px}
+.customer-totals{margin-bottom:20px}
+.customer-table td small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+.customer-table td{vertical-align:top}
+.customer-alert{color:#b44949}
+.customer-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin:0 0 22px;align-items:start}
+.customer-detail-grid .panel,.customer-detail-grid+.txn-dash-stats{margin:0}
+.customer-cases{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.customer-cases li{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;border:1px solid #e0e7ee;border-radius:12px;padding:12px 14px}
+.customer-cases small{display:block;color:var(--muted);font-size:12px;margin-top:4px;line-height:1.5}
+@media(max-width:1100px){.customer-detail-grid{grid-template-columns:1fr}}
+
+/* Daily news fraud check */
+.news-check-panel{margin-bottom:24px;min-width:0;overflow-wrap:anywhere}
+.news-check-panel .section-heading{flex-wrap:wrap;gap:12px}
+.news-check-panel p{line-height:1.7}
+.news-metrics{grid-template-columns:repeat(5,minmax(0,1fr))}
+.news-gaps ul{margin:6px 0 0;padding-left:18px}
+.news-check-summary{font-size:15px;border-left:3px solid var(--pine);padding-left:12px}
+.news-findings{display:grid;gap:14px;margin:16px 0}
+.news-finding{border:1px solid #e0e7ee;border-radius:12px;padding:14px 16px}
+.news-finding-heading{display:flex;gap:12px;align-items:flex-start}
+.news-finding h3{margin:0;font-size:15px}
+.news-finding-heading p{margin:2px 0 0;color:var(--muted);font-size:12px}
+.news-finding blockquote{margin:8px 0;padding:6px 12px;border-left:3px solid #d4dde6;color:#3c4b5e;font-size:13px;background:#f7f9fb}
+.news-sources{font-size:12px}
+.news-checks{margin:6px 0 0;padding-left:18px;font-size:13px}
+.news-flag{flex-shrink:0;font-size:11px;font-weight:700;padding:4px 9px;border-radius:999px;text-transform:uppercase;letter-spacing:.03em}
+.news-flag-review{background:#fbe5e5;color:#9b2f2f}
+.news-flag-watch{background:#fdf0dc;color:#8a5212}
+.news-flag-none{background:#eff0ed;color:#5f6559}
+.news-subheading{margin:22px 0 8px;font-size:16px}
+.news-quiet,.news-coverage,.news-history{margin-top:14px}
+.news-quiet summary,.news-coverage summary,.news-history summary{cursor:pointer;font-weight:600}
+.news-coverage h3{font-size:14px;margin:16px 0 6px}
+.news-coverage ul,.news-quiet ul{margin:0;padding-left:18px;line-height:1.7}
+.news-coverage small{color:var(--muted)}
+.news-check-panel td small{display:block;margin-top:3px}
+@media(max-width:1300px){.news-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}

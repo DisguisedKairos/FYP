@@ -2,7 +2,7 @@
 
 const {HttpError}=require('../models/errors');
 const iso=value=>new Date(value).toISOString();
-const kinds=new Set(['agent','payment','monitoring','failure']);
+const kinds=new Set(['agent','payment','monitoring','news','failure']);
 async function actor(db,user){
   const row=(await db.query('SELECT id,role,auth_version FROM users WHERE id=$1',[user?.id])).rows[0];
   if(!row)throw new HttpError(401,'Sign in to view AI audit records.');
@@ -13,7 +13,7 @@ async function actor(db,user){
 // Append only metadata: no prompts, raw chat, generated prose or hidden reasoning.
 // Existing protected tables remain the authoritative evidence store.
 async function record(db,event){
-  if(!['agent','payment','monitoring'].includes(event.kind)||typeof event.subjectId!=='string'||event.subjectId.length>150)throw new Error('Invalid AI audit subject.');
+  if(!['agent','payment','monitoring','news'].includes(event.kind)||typeof event.subjectId!=='string'||event.subjectId.length>150)throw new Error('Invalid AI audit subject.');
   const provider=event.provider || 'openai';
   if(provider!=='openai')throw new Error('Invalid AI audit provider.');
   const metadata={schemaVersion:1,subjectKind:event.kind,subjectId:event.subjectId,provider,localOnly:false,externalServices:true,
@@ -27,11 +27,12 @@ async function record(db,event){
   await db.query("INSERT INTO audit_log(actor_id,target_user_id,event_type,metadata,created_at) VALUES($1,$2,'ai.model_call',$3,$4)",
     [event.actorId || null,event.userId,metadata,event.createdAt || new Date().toISOString()]);
 }
-const failureScope="((metadata->>'subjectKind'='agent' AND target_user_id=$1) OR (metadata->>'subjectKind'='payment' AND ($2 OR target_user_id=$1)) OR (metadata->>'subjectKind'='monitoring' AND $2))";
+const failureScope="((metadata->>'subjectKind'='agent' AND target_user_id=$1) OR (metadata->>'subjectKind'='payment' AND ($2 OR target_user_id=$1)) OR (metadata->>'subjectKind' IN ('monitoring','news') AND $2))";
 const union=[
   "SELECT 'agent'::text AS kind,id,user_id,created_at,COALESCE(report_json->>'title',replace(kind,'_',' ')) AS title,status,engine AS provider,report_json->'aiAudit'->>'model' AS model,NULL::integer AS score,NULL::text AS decision,id AS reference FROM agent_runs WHERE user_id=$1 AND created_at>=$3 AND created_at<=$4",
   "UNION ALL SELECT 'payment',f.id,f.user_id,f.created_at,'Payment risk assessment',CASE WHEN f.result_json IS NULL THEN 'incomplete' ELSE 'completed' END,COALESCE(f.result_json->>'provider','not_recorded'),f.result_json->>'modelName',CASE WHEN f.result_json->>'modelScore' ~ '^[0-9]{1,3}$' THEN (f.result_json->>'modelScore')::integer END,COALESCE(t.risk_json->>'decision',f.result_json->>'decision'),f.id FROM fraud_assessments f LEFT JOIN transactions t ON t.id=f.id WHERE ($2 OR f.user_id=$1) AND f.created_at>=$3 AND f.created_at<=$4",
-  "UNION ALL SELECT 'monitoring',s.id,a.user_id,s.created_at,'Transaction monitoring','completed',COALESCE(s.evidence_json->'model'->>'provider','not_recorded'),s.evidence_json->'model'->>'modelName',CASE WHEN s.evidence_json->'model'->>'score' ~ '^[0-9]{1,3}$' THEN (s.evidence_json->'model'->>'score')::integer END,CASE WHEN s.evidence_json->>'flagged'='true' THEN 'flagged' ELSE 'unflagged' END,s.transaction_id FROM fraud_screenings s JOIN transactions t ON t.id=s.transaction_id JOIN accounts a ON a.id=t.account_id WHERE $2 AND s.created_at>=$3 AND s.created_at<=$4",
+  "UNION ALL SELECT 'news',id,actor_id,started_at,'Daily news fraud check',status,COALESCE(report_json->'model'->>'provider','not_recorded'),report_json->'model'->>'model',NULL::integer,CASE WHEN COALESCE(jsonb_array_length(report_json->'referrals'),0)>0 THEN 'referred' ELSE 'no referrals' END,run_date::text FROM news_monitoring_runs WHERE $2 AND started_at>=$3 AND started_at<=$4",
+  "UNION ALL SELECT 'monitoring',s.id,a.user_id,s.created_at,CASE WHEN s.detector_version LIKE 'news-monitor-%' THEN 'News-based monitoring referral' ELSE 'Transaction monitoring' END,'completed',COALESCE(s.evidence_json->'model'->>'provider',s.evidence_json->'agent'->>'provider','not_recorded'),COALESCE(s.evidence_json->'model'->>'modelName',s.evidence_json->'agent'->>'modelName'),CASE WHEN s.evidence_json->'model'->>'score' ~ '^[0-9]{1,3}$' THEN (s.evidence_json->'model'->>'score')::integer END,CASE WHEN s.evidence_json->>'flagged'='true' THEN 'flagged' ELSE 'unflagged' END,s.transaction_id FROM fraud_screenings s JOIN transactions t ON t.id=s.transaction_id JOIN accounts a ON a.id=t.account_id WHERE $2 AND s.created_at>=$3 AND s.created_at<=$4",
   "UNION ALL SELECT 'failure',id::text,target_user_id,created_at,'Model request failed','failed',COALESCE(metadata->>'provider','not_recorded'),metadata->>'model',NULL::integer,NULL::text,metadata->>'subjectId' FROM audit_log WHERE event_type='ai.model_call' AND metadata->>'status'='failed' AND "+failureScope+" AND created_at>=$3 AND created_at<=$4"
 ].join('\n');
 function parameters(params,now){
@@ -78,6 +79,12 @@ async function detail(db,user,kind,id){
       if(!staff)throw new HttpError(403,'Bank staff access is required for monitoring audit records.');
       row=(await client.query('SELECT * FROM fraud_screenings WHERE id=$1',[id])).rows[0];
       if(row){subjectId=row.transaction_id;detector=row.detector_version;const humanReview=(await client.query('SELECT id,status,assigned_to,outcome,review_reason,version,updated_at,resolved_at FROM fraud_cases WHERE transaction_id=$1',[subjectId])).rows[0] || null;evidence={transactionId:subjectId,detectorVersion:detector,analysis:row.evidence_json,humanReview,guardrails:{flagged:row.evidence_json.flagged,signals:row.evidence_json.signals,modelAvailable:Boolean(row.evidence_json.model)},limitations:row.evidence_json.limitations};}
+    }else if(kind==='news'){
+      if(!staff)throw new HttpError(403,'Bank staff access is required for news monitoring audit records.');
+      row=(await client.query('SELECT id,run_date::text AS run_date,trigger,status,report_json,error_code,started_at AS created_at,completed_at FROM news_monitoring_runs WHERE id=$1',[id])).rows[0];
+      if(row){const report=row.report_json||{};evidence={runDate:row.run_date,trigger:row.trigger,status:row.status,errorCode:row.error_code,report,
+        guardrails:{assessmentValidated:Boolean(report.summary),validationAttempts:report.validationAttempts||null,findings:(report.findings||[]).length,referrals:(report.referrals||[]).length,coverageGaps:(report.failures||[]).map(f=>f.stage),referralRule:'Fixed server rules decide referrals. The AI only interprets cited public sources and cannot change a payment.'},
+        startedAt:iso(row.created_at),completedAt:row.completed_at?iso(row.completed_at):null};}
     }else{
       row=(await client.query("SELECT id,created_at,metadata FROM audit_log WHERE id::text=$3 AND event_type='ai.model_call' AND metadata->>'status'='failed' AND "+failureScope,[current.id,staff,id])).rows[0];
       if(row)evidence={modelRequest:row.metadata,guardrails:{status:'failed',reason:row.metadata.errorCode},explanation:'No valid model result was accepted for this attempt. No success or risk score is invented.'};

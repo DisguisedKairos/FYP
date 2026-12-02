@@ -19,6 +19,10 @@ const businessAdvisory = require('./banking/business-advisory');
 const { createAgents } = require('./banking/agents');
 const { createRiskClient } = require('./banking/risk');
 const fraudCases = require('./banking/fraud-cases');
+const newsMonitoring = require('./banking/news-monitoring');
+const adminCustomers = require('./banking/admin-customers');
+const { createOpenAIModel } = require('./banking/agents/openai');
+const { createMarketContext } = require('./banking/market-context');
 const { seedDemo } = require('./scripts/seed-demo');
 const { HttpError } = require('./models/errors');
 
@@ -49,7 +53,7 @@ function serveFrontend(app) {
   app.use(express.static(path.join(__dirname, 'public'), { dotfiles: 'deny', index: false, redirect: false }));
   app.get(['/assistant','/company-activity','/saved-dashboards'], (_req, res) => res.redirect(302, '/dashboard?chat=open'));
   app.get(['/banking-insights','/business-onboarding'], (_req, res) => res.redirect(302, '/dashboard'));
-  const pages = new Set(['/', '/login', '/register', '/dashboard', '/business', '/accounts', '/transfers', '/payments', '/activity', '/scheduled-payments', '/notifications', '/fraud-monitoring', '/fraud-rules', '/ai-audit', '/custom-dashboard', '/transaction-dashboard']);
+  const pages = new Set(['/', '/login', '/register', '/dashboard', '/business', '/accounts', '/transfers', '/payments', '/activity', '/scheduled-payments', '/notifications', '/fraud-monitoring', '/fraud-rules', '/ai-audit', '/custom-dashboard', '/transaction-dashboard', '/customer-accounts']);
   app.use((req, res, next) => { if (['GET', 'HEAD'].includes(req.method) && pages.has(req.path)) return res.sendFile(path.join(__dirname, 'views', 'index.html')); next(); });
 }
 
@@ -63,7 +67,11 @@ async function createApplication(options = {}) {
   if (options.seed ?? process.env.SEED_DEMO === 'true') await seedDemo(db, { now });
   const auth = createAuth({ db, now, publicOrigin, secureCookies: publicOrigin?.startsWith('https://'), authEncryptionKey: options.authEncryptionKey ?? process.env.AUTH_ENCRYPTION_KEY });
   const riskClient = options.riskClient || createRiskClient({ db });
-  const agents = createAgents({ db, now, ...(options.agentModel ? { model: options.agentModel } : {}), ...(options.marketContext ? { marketContext: options.marketContext } : {}) });
+  const agentModel = options.agentModel || createOpenAIModel();
+  const marketContext = options.marketContext || createMarketContext({ now });
+  const agents = createAgents({ db, now, model: agentModel, marketContext });
+  // Injected test models opt in explicitly; the configured provider runs daily.
+  const dailyNewsChecks = options.newsMonitoring ?? !options.agentModel;
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', configuredProxy);
@@ -207,6 +215,14 @@ async function createApplication(options = {}) {
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).some(k => !['limit','transactionId'].includes(k))) throw new HttpError(400, 'Only a batch limit and optional outgoing transaction ID may be supplied.');
     return { scan: await fraudCases.scan(db, riskClient, { actor: req.banking.user, now, force: true, limit: req.body.limit ?? 25, transactionId:req.body.transactionId ?? null, validateSession: validateSessionFor(req) }) };
   });
+  route('get', '/api/fraud/news-checks', req => newsMonitoring.latest(db, req.banking.user));
+  route('post', '/api/fraud/news-checks', async req => {
+    ledger.requireAdmin(req.banking.user);
+    if (req.body !== undefined && (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length)) throw new HttpError(400, 'No news check arguments are required.');
+    return { run: await newsMonitoring.run(db, { model: agentModel, marketContext, now, actor: req.banking.user, trigger: 'manual', validateSession: validateSessionFor(req) }) };
+  });
+  route('get', '/api/admin/customers', req => adminCustomers.list(db, req.banking.user, query(req), { now }));
+  route('get', '/api/admin/customers/:id', req => adminCustomers.detail(db, req.banking.user, req.params.id, { now, ip: req.ip }));
   route('post', '/api/fraud/cases/:id/review', async req => {
     ledger.requireAdmin(req.banking.user);
     const { authorizationPassword, ...body } = req.body || {};
@@ -236,12 +252,14 @@ async function createApplication(options = {}) {
   server.runJobs = () => activeJobs || (activeJobs = (async () => {
     const schedules = await workflows.runDue(db, { riskClient, now });
     // Surveillance outages must not stop durable notification delivery or schedules.
+    // The once-daily news check runs alongside payment monitoring; either may fail alone.
+    const newsCheck = dailyNewsChecks ? newsMonitoring.daily(db, { model: agentModel, marketContext, now }).catch(() => ({ unavailable: true })) : Promise.resolve({ skipped: 'disabled' });
     let monitoring;
     try { monitoring = await fraudCases.scan(db, riskClient, { now }); }
     catch { monitoring = { unavailable: true }; }
     let dashboardRefresh;
     try{dashboardRefresh=await dashboardViews.refreshDue(db,{now});}catch{dashboardRefresh={unavailable:true};}
-    return { ...schedules, fraudMonitoring: monitoring, dashboardRefresh, ...await workflows.dispatch(db, { now }) };
+    return { ...schedules, fraudMonitoring: monitoring, newsMonitoring: await newsCheck, dashboardRefresh, ...await workflows.dispatch(db, { now }) };
   })().finally(() => { activeJobs = null; }));
   server.db = db; server.auth = auth; server.riskClient = riskClient; server.app = app;
   server.closeResources = async () => { stopped = true; clearInterval(timer); if (activeJobs) await activeJobs.catch(() => {}); await riskClient.close?.(); if (!options.db) await db.close(); };

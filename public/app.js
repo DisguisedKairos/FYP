@@ -2,6 +2,8 @@ import {openBusinessAdvisory,submitBusinessAdvisory,cancelBusinessAdvisory} from
 import {customDashboardPage,loadCustomDashboard,cancelCustomDashboard,customDashboardControl,submitCustomSettings,submitAssistantPreferences} from './js/custom-dashboard.js';
 import {loadFunding,cancelFunding} from './js/funding.js';
 import {transactionDashboardPage,loadTransactionDashboard,cancelTransactionDashboard,transactionDashboardControl,transactionDashboardChange} from './js/transaction-dashboard.js';
+import {customerAccountsPage,loadCustomerAccounts,cancelCustomerAccounts,customerAccountsControl} from './js/customer-accounts.js';
+import {runNewsCheck,loadNewsCheck,cancelNewsCheck} from './js/news-monitoring.js';
 import {financeReportControl} from './js/finance-reports.js';
 import {dashboardControl} from './js/assistant-dashboards.js';
 import {aiAuditPage,loadAiAudit,showAiAudit,downloadAiAudit,cancelAiAudit,cancelAiAuditDetail} from './js/ai-audit.js';
@@ -18,7 +20,7 @@ import { fraudPage, renderFraudPanel, rulesPage, ruleDialog, saveRule, reviewDia
 import { profileDialog, passwordDialog, revokeDialog, mfaSetupDialog, mfaDisableDialog, submitSecurity, copyRecoveryCodes, clearSecuritySecrets } from './js/security.js';
 import {businessPage,profileFromForm} from './js/business.js';
 
-Object.assign(ui,{ loadFunding, render, renderFraudPanel, auth, connectionError, loadExtras, loadNotifications, loadHistory, loadAccountRecent, loadRuleAudit, cancelRuleAudit, loadAiAudit, cancelAiAudit, renderAssistant, resetAssistant, cancelAssistant, transactionDetails, endSession, navigateFraud: () => navigate('fraud'), cancelReads: () => { cancelBusinessAdvisory(); cancelCustomDashboard(); cancelTransactionDashboard();cancelFunding(); stopBackgroundReads(); cancelDashboardReads(); cancelHistoryReads(); ui.cancelRuleAudit?.(); ui.cancelAssistant?.(); ui.cancelFraudCases?.(); ui.cancelAiAudit?.(); } });
+Object.assign(ui,{ loadFunding, render, renderFraudPanel, auth, connectionError, loadExtras, loadNotifications, loadHistory, loadAccountRecent, loadRuleAudit, cancelRuleAudit, loadAiAudit, cancelAiAudit, renderAssistant, resetAssistant, cancelAssistant, transactionDetails, endSession, navigateFraud: () => navigate('fraud'), cancelReads: () => { cancelBusinessAdvisory(); cancelCustomDashboard(); cancelTransactionDashboard();cancelCustomerAccounts();cancelNewsCheck();cancelFunding(); stopBackgroundReads(); cancelDashboardReads(); cancelHistoryReads(); ui.cancelRuleAudit?.(); ui.cancelAssistant?.(); ui.cancelFraudCases?.(); ui.cancelAiAudit?.(); } });
 Object.assign(extraViews,{ aiAudit: aiAuditPage, schedules: schedulesPage, notifications: notificationsPage, fraud: fraudPage, rules: rulesPage,business:businessPage });
 ui.loadFraudCases=loadFraudCases;
 ui.cancelFraudCases=cancelFraudCases;
@@ -26,6 +28,8 @@ extraViews.customDashboard=customDashboardPage;
 ui.loadCustomDashboard=loadCustomDashboard;
 extraViews.transactionDashboard=transactionDashboardPage;
 ui.loadTransactionDashboard=loadTransactionDashboard;
+extraViews.customers=customerAccountsPage;
+ui.loadCustomerAccounts=loadCustomerAccounts;
 ui.composeAssistant=text=>{if(!state.assistant?.open)toggleAssistant();rememberAssistantInput(text);renderAssistant();document.querySelector('#assistant-message')?.focus();};
 
 function switchAuth() {
@@ -70,6 +74,7 @@ document.addEventListener('submit',async event => {
     switch (form.id) {
       case 'ai-audit-filters': await loadAiAudit({form}); break;
       case 'txn-dashboard-filters': await loadTransactionDashboard({form}); break;
+      case 'customer-filters': await loadCustomerAccounts({form}); break;
       case 'assistant-form': await sendAssistant(form.elements.message.value); break;
       case 'auth-form': {
         const values = Object.fromEntries(new FormData(form));
@@ -114,6 +119,8 @@ document.addEventListener('click',async event => {
   try {
     if(await customDashboardControl(control))return;
     if(await transactionDashboardControl(control))return;
+    if(await customerAccountsControl(control))return;
+    if (control.dataset.customerCase) { navigate('fraud'); return openFraudCase(control.dataset.customerCase); }
     if(await financeReportControl(control))return;
     if(await dashboardControl(control))return;
     if (control.dataset.aiAuditId) { if(control.closest('#assistant-root'))closeAssistant({focus:false}); if(state.route.page!=='aiAudit')navigate('aiAudit'); return showAiAudit(control.dataset.aiAuditKind,control.dataset.aiAuditId); }
@@ -150,6 +157,8 @@ document.addEventListener('click',async event => {
       case 'assistant-settings': closeAssistant({focus:false});navigate('customDashboard');break;
       case 'assistant-clear': clearAssistant(); break;
       case 'fraud-scan': await runFraudScan(); break;
+      case 'news-check-run': await runNewsCheck(); break;
+      case 'news-check-retry': await loadNewsCheck(); break;
       case 'fraud-cases-retry': await loadFraudCases(); break;
       case 'fraud-cases-prev': await loadFraudCases({direction:-1}); break;
       case 'fraud-cases-next': await loadFraudCases({direction:1}); break;

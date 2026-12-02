@@ -53,6 +53,7 @@ export async function loadExtras(page, { force = false } = {}) {
   if (page !== 'notifications') loadNotifications();
   if (page === 'notifications') return loadNotifications();
   if (page === 'transactionDashboard') return ui.loadTransactionDashboard?.();
+  if (page === 'customers') return state.user.role === 'admin' ? ui.loadCustomerAccounts?.() : undefined;
   if (page === 'activity') return ui.loadHistory?.();
   if (page === 'accounts' && state.route.account) return ui.loadAccountRecent?.(state.route.account);
   if (page === 'rules') ui.loadRuleAudit?.();
@@ -82,7 +83,8 @@ export async function loadExtras(page, { force = false } = {}) {
       try {
         await Promise.all([read('fraud','/fraud/reviews'), ui.loadFraudCases?.(),
           read('model','/fraud/model', result => result.model || result),
-          read('modelActivity','/fraud/model-activity', result => result.activity)]);
+          read('modelActivity','/fraud/model-activity', result => result.activity),
+          read('newsCheck','/fraud/news-checks')]);
       } finally { if(inflight.get(requestKey)===pending)inflight.delete(requestKey); }
       return;
     }

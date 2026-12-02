@@ -58,8 +58,8 @@ test('PostgreSQL setup is repeatable, preserves records, and enforces restricted
   await f.owner.query('INSERT INTO schema_migrations(name,checksum,applied_at) VALUES($1,$2,$3)', [latest.name, latest.checksum, latest.applied_at]);
   let report = await inspectDatabase(f.app);
   assert.equal(report.ready, true);
-  assert.equal(report.tables, 32);
-  assert.equal(report.migrations.length, 15);
+  assert.equal(report.tables, 33);
+  assert.equal(report.migrations.length, 16);
   assert.deepEqual(report.discrepancies, []);
   const savedViews=require('../banking/dashboard-views'),operator=(await f.app.query("SELECT * FROM users WHERE email='alex@greenlink.demo'")).rows[0];
   const saved=await savedViews.save(f.app,operator,{definition:{scope:'all',company:'',period:{kind:'rolling',days:90}}});
@@ -70,6 +70,10 @@ test('PostgreSQL setup is repeatable, preserves records, and enforces restricted
   const advice=require('../banking/business-advisory'),profile=await advice.read(f.app,operator);
   const savedProfile=await advice.save(f.app,operator,{profileKey:profile.profileKey,version:profile.version,settings:profile.settings});assert.equal(savedProfile.version,1);
   await savedViews.remove(f.app,operator,saved.view.id);
+  // The restricted login can record a news check and audit a staff customer view.
+  const newsRun=await require('../banking/news-monitoring').run(f.app,{model:{configured:false},marketContext:{get:async()=>({sources:{alerts:{available:false,records:[]}}})},actor:operator});
+  assert.equal(newsRun.status,'unavailable');assert.equal((await f.app.query('SELECT status FROM news_monitoring_runs WHERE id=$1',[newsRun.id])).rows[0].status,'unavailable');
+  assert.equal((await require('../banking/admin-customers').detail(f.app,operator,String(operator.id))).customer.email,'alex@greenlink.demo');
 
   const denied = [
     'CREATE TABLE injected(id int)',

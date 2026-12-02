@@ -1,6 +1,7 @@
 import { auditPanel } from './audit.js';
 import { modelActivityPanel } from './model-activity.js';
 import { fraudCasesPanel } from './fraud-cases.js';
+import { newsCheckPanel } from './news-monitoring.js';
 ﻿import { modal, state, captureSession, ui, api, esc, icon, money, fullDate, sameId, dialog, closeDialog, formBusy, formError, toast, recoverSession, statusPill, authorizationField, loadDashboard } from './core.js';
 import { heading } from './views.js';
 import { remoteContent, loadExtras, loadNotifications } from './services.js';
@@ -21,14 +22,14 @@ function reviewQueuePanel(){
 }
 export function renderFraudPanel(key){
   if(state.user?.role!=='admin'||state.signingOut||state.route.page!=='fraud'||modal.open)return false;
-  const panels={fraud:['[data-fraud-reviews]',reviewQueuePanel],model:['.model-card',modelCard],modelActivity:['[data-fraud-model-activity]',()=>modelActivityPanel(state.remote.modelActivity)]},entry=panels[key];
+  const panels={fraud:['[data-fraud-reviews]',reviewQueuePanel],model:['.model-card',modelCard],modelActivity:['[data-fraud-model-activity]',()=>modelActivityPanel(state.remote.modelActivity)],newsCheck:['[data-news-check]',newsCheckPanel]},entry=panels[key];
   if(!Array.isArray(entry))return false;
   const target=document.querySelector(entry[0]);if(!target)return false;
   target.outerHTML=entry[1]();return true;
 }
 export function fraudPage() {
   if (state.user?.role !== 'admin') return '';
-  return heading('A clearer view of risk.', 'Review flagged requests with explanations and a separate decision maker.', `<button type="button" class="button secondary" data-action="reload-page">${icon('activity')}<span>Refresh queue</span></button>`) + `<div class="notice">An administrator can review another user’s request. You cannot approve or reject your own payment. No funds move while a request awaits review.</div>` + fraudCasesPanel() + `<div class="risk-layout">` + reviewQueuePanel() + modelCard() + '</div>' + modelActivityPanel(state.remote.modelActivity);
+  return heading('A clearer view of risk.', 'Review flagged requests with explanations and a separate decision maker.', `<button type="button" class="button secondary" data-action="reload-page">${icon('activity')}<span>Refresh queue</span></button>`) + `<div class="notice">An administrator can review another user’s request. You cannot approve or reject your own payment. No funds move while a request awaits review.</div>` + fraudCasesPanel() + newsCheckPanel() + `<div class="risk-layout">` + reviewQueuePanel() + modelCard() + '</div>' + modelActivityPanel(state.remote.modelActivity);
 }
 export function rulesPage() {
   if (state.user?.role !== 'admin') return '';

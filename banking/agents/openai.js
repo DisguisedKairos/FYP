@@ -110,6 +110,6 @@ function createOpenAIModel({model=process.env.OPENAI_MODEL || 'gpt-6-luna',apiKe
       }
     }
   }
-  return {mode:'openai',model,inspect,chat,research,assessCounterparties,assessNews};
+  return {mode:'openai',model,configured,inspect,chat,research,assessCounterparties,assessNews};
 }
 module.exports={createOpenAIModel};
