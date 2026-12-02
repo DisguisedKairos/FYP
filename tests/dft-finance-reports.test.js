@@ -1,7 +1,7 @@
 'use strict';
 const {requestedPeriod}=require('../banking/assistant-period');
 const test=require('node:test'),assert=require('node:assert/strict');
-const {randomUUID}=require('node:crypto'),{inflateSync}=require('node:zlib');
+const {randomUUID}=require('node:crypto'),{deflateSync,inflateSync}=require('node:zlib');
 const {fixture}=require('./dft-helpers');
 const finance=require('../banking/finance-reports'),{pdf}=require('../banking/finance-pdf');
 const {createAgents,toolSchema,argumentsFor}=require('../banking/agents');
@@ -89,14 +89,41 @@ async function row(db,{email='alex@greenlink.demo',amount=-100,status='completed
   if(status==='completed')await db.query("UPDATE accounts SET opening_balance_cents=opening_balance_cents+CASE WHEN $3::timestamptz<created_at THEN 10000000 ELSE 0 END,balance_cents=balance_cents+$2+CASE WHEN $3::timestamptz<created_at THEN 10000000 ELSE 0 END,created_at=LEAST(created_at,$3::timestamptz-interval '1 day') WHERE id=$1",[account.id,amount,at]);
   return id;
 }
-function pdfText(buffer){
-  const source=buffer.toString('latin1');let text='';
-  for(const match of source.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)){
-    let stream;try{stream=inflateSync(Buffer.from(match[1],'latin1')).toString('latin1');}catch{continue;}
-    text+=[...stream.matchAll(/<([a-f\d]+)>/gi)].map(m=>Buffer.from(m[1],'hex').toString('latin1')).join('');
+function pdfText(buffer) {
+  const source = buffer.toString('latin1');
+  const streamHeaders = /<<([^<>]*)>>\s*stream\r?\n/g;
+  let text = '';
+  for (let match = streamHeaders.exec(source); match; match = streamHeaders.exec(source)) {
+    const dictionary = match[1];
+    const length = /\/Length\s+(\d+)(?=\s*(?:\/|$))/.exec(dictionary);
+    assert.ok(length, 'Expected a direct PDF stream length');
+    const start = streamHeaders.lastIndex;
+    // A compressed stream can end with the same byte as a line delimiter.
+    const end = start + Number(length[1]);
+    assert.ok(source.startsWith('\nendstream', end) || source.startsWith('\r\nendstream', end),
+      'PDF stream length does not match its data');
+    streamHeaders.lastIndex = end;
+    if (!/\/Filter\s*\/FlateDecode\b/.test(dictionary)) continue;
+    const stream = inflateSync(buffer.subarray(start, end)).toString('latin1');
+    text += [...stream.matchAll(/<([a-f\d]+)>/gi)].map(match => Buffer.from(match[1], 'hex').toString('latin1')).join('');
   }
   return text;
 }
+
+test('PDF text extraction preserves a trailing carriage return in compressed page data', () => {
+  const expected = 'Period closing balance: SGD 1025.00';
+  const textHex = Buffer.from(expected).toString('hex');
+  // This suffix makes the final byte of the stream's zlib checksum 0x0d.
+  const compressed = deflateSync(`BT\n<${textHex}> Tj\nET\n% Regression Aiz\n`);
+  assert.equal(compressed.at(-1), 0x0d);
+  const pdfStream = Buffer.concat([
+    Buffer.from(`<<\n/Length ${compressed.length}\n/Filter /FlateDecode\n>>\nstream\n`),
+    compressed,
+    Buffer.from('\nendstream\n')
+  ]);
+  assert.equal(pdfText(pdfStream), expected);
+});
+
 pg('Finance reports read current committed balances and completed external flow without counting own transfers twice',async t=>{
   const f=await fixture(t,{now}),alex=f.client(),jamie=f.client();await alex.login();await jamie.login('jamie@greenlink.demo');
   const a=(await alex.dashboard()).accounts,j=(await jamie.dashboard()).accounts[0],user=await actor(f.db);
