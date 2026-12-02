@@ -15,6 +15,7 @@ const LABELS = { get_banking_context:'Sourced public banking background', analyz
 LABELS.get_payment_sources='Owned current payment sources';
 LABELS.get_application_help='Verified application controls for your role';
 LABELS.get_news_fraud_check='Stored daily AI news fraud check for bank staff';
+LABELS.get_fraud_case_queue='Current fraud investigation case queue for bank staff';
 LABELS.discard_pending_draft='Unfinished chat draft clearing receipt';
 // Screen the claim itself while allowing a bounded clause that explicitly says
 // funding could not be established. Later affirmative clauses remain screened.
@@ -197,7 +198,7 @@ function narrativeIssue(reply, report, { results = [], evidence = [], requireCit
   if (results.some(r => r.tool === 'prepare_payment_draft' && r.value.complete === false) && /\b(?:draft|payment form)\s+(?:is\s+)?ready\b/i.test(plain)) return 'Required draft details are still missing.';
   return null;
 }
-function relevanceIssue(message, results, intent) {
+function relevanceIssue(message, results, intent, { staff = false } = {}) {
   // A record label is search data, not another requested banking workflow.
   // Keep separate instructions outside the label available to every check.
   const {withoutRecordText}=require('../assistant-period');
@@ -225,8 +226,10 @@ function relevanceIssue(message, results, intent) {
     const coverageRequest=scheduledCoverageRequest(message);
     if(coverageRequest&&!results.some(r=>r.value?.paymentReadiness)){
       let days;try{days=require('./reports').requestedHorizon(message);}catch(error){return error.message;}
-      const coverage=[...results].reverse().find(r=>r.value?.fundingCheck)?.value.fundingCheck;
-      if(days!==undefined&&(!coverage||typeof coverage.available!=='boolean'||coverage.days!==days))return 'Check the requested '+days+'-day scheduled-payment period with project_liquidity; a default or different horizon does not answer it.';
+      // The balance read's default funding check states neither the scheduled
+      // total nor projected balances, so a coverage question needs the projection.
+      const coverage=[...results].reverse().find(r=>r.tool==='project_liquidity'&&r.value?.fundingCheck)?.value.fundingCheck;
+      if(!coverage||typeof coverage.available!=='boolean'||days!==undefined&&coverage.days!==days)return 'Check the '+(days===undefined?'':'requested '+days+'-day ')+'scheduled-payment period with project_liquidity; current balances and their default funding check do not show the projected balances or any shortfall, and a different horizon does not answer it.';
     }
     if(!coverageRequest&&proposedFundingRequest(message)&&!DRAFT_INTENT.test(message)&&!tools.has('check_payment_funds'))return 'Check the proposed payment using check_payment_funds, including clarification of any missing amount or owned source; general balances or scheduled coverage are insufficient.';
     return null;
@@ -258,6 +261,8 @@ function relevanceIssue(message, results, intent) {
   const covered=coverage && typeof coverage.available==='boolean' && (coverage.available===false || coverage.occurrenceCount>0 || emptyScheduleCoverage) && (requestedDays===undefined || coverage.days===requestedDays);
   const currentPayment=has(['check_payment_funds']) && !/\b(?:scheduled|upcoming|future|projection|liquidity|next|weekly|monthly)\b/i.test(message);
   if(require('../dashboard-views').saveIntent(message) && (/\b(?:dashboard|view|summary)\b/i.test(message) || require('../dashboard-views').followup(message)) && !has(['save_company_dashboard']) && !results.some(r=>r.tool==='get_company_activity' && r.value?.status && r.value.status!=='ready'))return 'The requested dashboard was not saved.';
+  // Only staff can read the queue; a question about one transaction is answered by its investigation.
+  if(staff&&!has(['get_fraud_case_queue'])&&!/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/i.test(message)&&/\b(?:fraud|investigation|open|active)\s+cases?\b|\bcase\s+queue\b|\bcases?\b.{0,40}\b(?:open|first|priorit\w*|queue|outstanding|pending)\b/i.test(message))return 'Call get_fraud_case_queue for the current investigation queue; the news check, a payment investigation or a rule preview does not count or rank open cases.';
   const fraudCheck=require('../market-risk').fraudIntent(message);
   if(fraudCheck && /\b(?:fraud(?:ulent)?|scams?|suspicious)\b/i.test(message) && /\b(?:market|daily news|scam alerts?|exchange rates?|forex)\b/i.test(message) && !has(['analyze_market_transactions','get_news_fraud_check']))return 'Call analyze_market_transactions to check the permitted payments; public context and a receipt list alone do not analyze them for fraud.';
   if (/\b(?:market|daily news|scam alerts?|exchange rates?|forex)\b/i.test(message) && !has(['get_daily_market_context','analyze_market_transactions','get_market_insights','research_public_company','scan_counterparty_news','get_news_fraud_check'])) return 'The requested dated market or scam context was not retrieved.';

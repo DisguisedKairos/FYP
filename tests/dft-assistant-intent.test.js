@@ -284,7 +284,8 @@ test('A model interpretation cannot substitute a default period or summary for t
  const interpreted=names=>answer('banking_evidence','Review the records below.',names).intent;
  const accounts={tool:'get_accounts',value:{fundingCheck:{available:true,days:30,occurrenceCount:0,warnings:[]}}};
  assert.match(relevanceIssue('Can I cover my scheduled payments over the next 7 days?',[accounts],interpreted(['get_accounts'])),/7|period|horizon/);
- assert.equal(relevanceIssue('Can I cover my scheduled payments over the next 7 days?',[{...accounts,value:{fundingCheck:{...accounts.value.fundingCheck,days:7}}}],interpreted(['get_accounts'])),null);
+ assert.match(relevanceIssue('Can I cover my scheduled payments over the next 7 days?',[{...accounts,value:{fundingCheck:{...accounts.value.fundingCheck,days:7}}}],interpreted(['get_accounts'])),/project_liquidity/,'the balance read never answers coverage, even for the same horizon');
+ assert.equal(relevanceIssue('Can I cover my scheduled payments over the next 7 days?',[{tool:'project_liquidity',value:{fundingCheck:{...accounts.value.fundingCheck,days:7}}}],interpreted(['project_liquidity'])),null);
  assert.match(relevanceIssue('Generate a downloadable finance report from 2026-11-01 to 2026-11-25.',[accounts],interpreted(['get_accounts'])),/finance report/);
  const grouped={tool:'get_company_activity',value:{status:'ready'}};
  assert.match(relevanceIssue('Show my recent transactions.',[grouped],{mode:'banking_evidence',requiresResearch:false,requiredTools:['get_company_activity']}),/receipt|search_transactions/);
@@ -307,14 +308,33 @@ pg('A presentation liquidity answer displays its checked period and schedule cou
  assert.ok(result.items.some(item=>item.subtitle==='Scheduled-payment projection'&&typeof item.amountCents==='number'));
 });
 
-pg('A scheduled-payment coverage answer drawn only from the balance read still shows its checked period and schedules',async t=>{
+pg('A scheduled-payment coverage question answered from the balance read is sent back for the projection',async t=>{
+ const f=await fixture(t,{http:false}),user=await actor(f.db);
+ const seen=[];
+ const agents=createAgents({db:f.db,model:provider(async messages=>{
+  const last=messages[messages.length-1];
+  if(last.role==='user'&&/project_liquidity/.test(last.content))return call('project_liquidity',{days:30});
+  if(messages.some(m=>m.role==='tool'&&m.tool_name==='project_liquidity'))return answer('banking_evidence','Current balances cover the scheduled payments in the requested period, with no shortfall projected [E1] [E2].',['get_accounts','project_liquidity']);
+  if(messages.some(m=>m.role==='tool')){seen.push('answered from balances');return answer('banking_evidence','I can’t confirm coverage from the supplied facts [E1].',['get_accounts']);}
+  return call('get_accounts');
+ })});
+ const result=await agents.execute(user,'assistant',{message:'Can I cover my scheduled payments over the next 30 days?'});
+ assert.deepEqual(seen,['answered from balances'],'the balance-only answer is rejected once');
+ assert.deepEqual(result.steps.map(s=>s.tool),['get_accounts','project_liquidity']);
+ assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);
+ assert.match(result.reply,/no shortfall/);
+ assert.ok(result.items.some(item=>item.title==='Scheduled-payment projection period'&&item.value==='30 days'));
+});
+
+pg('A coverage answer that never retrieves the projection withholds its narrative but still shows its checked period and schedules',async t=>{
  const f=await fixture(t,{http:false}),user=await actor(f.db),source=(await f.db.query('SELECT id::text FROM accounts WHERE user_id=$1 ORDER BY id LIMIT 1',[user.id])).rows[0];
  await f.db.query("INSERT INTO scheduled_payments(id,user_id,type,payload_json,amount_cents,frequency,status,next_run_at,scheduled_at,authorization_json) VALUES($1,$2,'bill',$3,10000,'monthly','active',now()+interval '23 days',now()+interval '23 days','{}'::jsonb)",[require('node:crypto').randomUUID(),user.id,{fromId:source.id,billerId:'pub',reference:'COVERAGE',amountCents:10000}]);
  const expected=(await require('../banking/agents/reports').liquidity(f.db,user)).fundingCheck.occurrenceCount;
  assert.ok(expected>=1);
  const reading=reply=>createAgents({db:f.db,model:provider(async messages=>messages.some(m=>m.role==='tool')?answer('banking_evidence',reply,['get_accounts']):call('get_accounts'))});
  const result=await reading('The funding check indicates available funds should cover active scheduled payments for the selected period [E1].').execute(user,'assistant',{message:'Can I cover my scheduled payments over the next 30 days?'});
- assert.equal(result.narrativeWithheld,undefined,result.narrativeIssue);
+ assert.equal(result.narrativeWithheld,true,'a balance-only coverage narrative is not presented as the answer');
+ assert.match(result.narrativeIssue,/project_liquidity/);
  assert.deepEqual(result.steps.map(s=>s.tool),['get_accounts']);
  assert.ok(result.items.some(item=>item.title==='Scheduled-payment projection period'&&item.value==='30 days'));
  assert.ok(result.items.some(item=>item.title==='Scheduled occurrences included'&&item.value===String(expected)));

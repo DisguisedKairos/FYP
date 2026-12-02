@@ -9,6 +9,7 @@ import {bindAssistantWindow,renderAssistantWindow,stopAssistantResize} from './a
 // are retained privately; financial actions only open the ordinary banking forms.
 import { state, api, esc, icon, money, sameId, pages, allAccounts, emptyFilters, statusLabel, shortDate, navigate, toast, recoverSession } from './core.js';
 import { openScheduleDraft } from './services.js';
+import { statementDialog } from './history.js';
 let controller,generation=0,nextMessageId=0;
 let requestedOpen=new URLSearchParams(location.search).get('chat')==='open';
 const SAFE_SECURITY_HELP = /^(?:(?:how (?:do|can) i|where can i) (?:change|reset) my password|how (?:do|can) i (?:enable|disable) (?:mfa|two-factor authentication)|how (?:do|can) i use recovery codes|test mfa\/recovery and password change\/session revocation through profile & security)[.!?]*$/i;
@@ -23,7 +24,10 @@ function credentialText(message){
     return 'bookmark';
   });
 }
-const starters=['What is my balance?','Show my recent transactions','Check my transactions for fraud using daily market trends','Generate a downloadable finance report'];
+// Keep aligned with the server's role-specific help suggestions.
+const customerStarters=['What is my balance?','Show my recent transactions','Check my transactions for fraud using daily market trends','Generate a downloadable finance report'];
+const staffStarters=['Which open fraud cases should I review first?','What did the daily news fraud check find?','Reconcile bank operations and show exceptions','Preview the high_value fraud rule with threshold 9500 over the last 30 days'];
+const starters=()=>state.user?.role==='admin'?staffStarters:customerStarters;
 const messageTimeFormat=new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 function thread() { return state.assistant || (state.assistant={messages:[],input:'',busy:false,error:'',retryMessage:'',previousRunId:null,open:false,unread:false}); }
 function messageTimeHtml(message) {
@@ -72,10 +76,11 @@ function messageHtml(message) {
 function suggestionHtml() {
   const messages=thread().messages;
   const last=[...messages].reverse().find(message=>message.role==='assistant');
-  const suggestions=last?.suggestions?.length?last.suggestions:messages.length?[]:starters;
+  const suggestions=last?.suggestions?.length?last.suggestions:messages.length?[]:starters();
   return suggestions.slice(0,4).map(text=>'<button type="button" class="assistant-suggestion" data-assistant-suggestion="'+esc(text)+'">'+esc(text)+'</button>').join('');
 }
 function welcomeHtml() {
+  if(state.user?.role==='admin')return '<div class="assistant-welcome">'+icon('chat')+'<h3>How can I help bank operations?</h3><p>See which open fraud cases to review first, investigate a payment by its transaction ID, compare related payments, preview a fraud rule change, reconcile bank operations or review the daily news fraud check. Payment decisions and live rule changes stay in their own authorized screens.</p></div>';
   return '<div class="assistant-welcome">'+icon('chat')+'<h3>How can I help your business?</h3><p>Check balances, summarize company activity, save dashboards, get industry news advice and advisory flags, check counterparty compliance sources, download finance reports or prepare a payment draft. You stay in control of every payment.</p></div>';
 }
 function popupContent() {
@@ -238,6 +243,8 @@ export function applyBankingAction(action) {
     }
     if(pages[page]){
       closeAssistant({focus:false});navigate(page,{account:page==='activity'?state.filters.account:''});
+      // The statement form reads its dates from the Activity filters set above.
+      if(page==='activity'&&action.statement===true&&state.route?.page==='activity')statementDialog();
     }
     return;
   }

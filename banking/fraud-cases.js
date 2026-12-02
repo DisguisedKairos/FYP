@@ -136,6 +136,32 @@ async function list(db, actor, { status = 'active', page = '1' } = {}) {
     return { cases: rows.map(caseView), counts, pagination: { page: currentPage, total, totalPages }, monitor: { lastStartedAt: state.last_started_at ? iso(state.last_started_at) : null, lastCompletedAt: state.last_completed_at ? iso(state.last_completed_at) : null, lastError: state.last_error, summary: state.last_summary, running: state.lease_until && new Date(state.lease_until).getTime() > Date.now() }, scope: 'All recorded outgoing internal transfers and bills, including completed, pending and rejected instructions. Incoming mirror credits are represented by their source payment.' };
   }, { isolation: 'REPEATABLE READ', readOnly: true });
 }
+// Read-only triage view of the investigation queue for the staff assistant. The
+// order is a review aid, not a fraud determination: cases this reviewer claimed,
+// then the highest recorded score, the largest payment and the oldest case.
+async function queue(db, actor, { limit = 5 } = {}) {
+  await assertActor(db, actor, { admin: true });
+  return db.transaction(async client => {
+    const counts = (await client.query("SELECT count(*) FILTER(WHERE status='open')::int AS open,count(*) FILTER(WHERE status='in_review')::int AS in_review,count(*) FILTER(WHERE status='in_review' AND assigned_to=$1)::int AS claimed FROM fraud_cases", [actor.id])).rows[0];
+    const rows = (await client.query(projection + " WHERE c.status<>'closed' ORDER BY (c.status='in_review' AND c.assigned_to IS NOT DISTINCT FROM $1::bigint) DESC,c.score DESC NULLS LAST,abs(t.amount_cents) DESC,c.created_at ASC,c.id LIMIT $2", [actor.id, limit])).rows;
+    const high = (await readPolicy(client)).rules.find(rule => rule.id === 'high_value'), threshold = high?.enabled ? Math.round(high.threshold * 100) : null;
+    const cases = rows.map(row => {
+      const view = caseView(row), signals = Array.isArray(view.evidence?.signals) ? view.evidence.signals : [];
+      return { caseId: view.id, transactionId: view.transactionId, caseStatus: view.status, claimedByYou: view.status === 'in_review' && view.assignedTo === String(actor.id), reviewerName: view.reviewerName,
+        business: view.transaction.business, description: view.transaction.description, amountCents: view.transaction.amountCents, paymentStatus: view.transaction.status, score: view.score,
+        aboveHighValueThreshold: threshold !== null && view.transaction.amountCents >= threshold, signals: signals.map(s => s.code).filter(Boolean), reasons: signals.map(s => s.message).filter(Boolean).slice(0, 3), openedAt: view.createdAt };
+    });
+    const active = counts.open + counts.in_review;
+    return { counts: { active, open: counts.open, inReview: counts.in_review, claimedByYou: counts.claimed }, ranking: 'Cases you have claimed first, then the highest recorded risk score, the largest payment amount and the oldest case. This order is a triage aid, not a fraud determination.',
+      cases,
+      items: [{ title: 'Active fraud investigation cases', value: String(active), detail: counts.open + ' open, ' + counts.in_review + ' in review (' + counts.claimed + ' claimed by you). Showing the first ' + cases.length + ' to review.' },
+        ...cases.map((c, index) => ({ title: (index + 1) + '. ' + c.business + ': ' + c.description, amountCents: c.amountCents, status: c.paymentStatus, date: c.openedAt,
+          detail: 'Transaction ' + c.transactionId + '; case ' + (c.claimedByYou ? 'claimed by you' : c.caseStatus === 'in_review' ? 'in review by ' + (c.reviewerName || 'another reviewer') : 'open') + '; ' + (c.score === null ? 'no recorded risk score' : 'recorded risk score ' + c.score + '/100') + (c.aboveHighValueThreshold ? '; above the current high-value review threshold' : ''),
+          reasons: c.reasons }))],
+      actions: [{ type: 'navigate', page: 'fraud', label: 'Open fraud monitoring' }],
+      scope: 'Bank staff view of the current fraud investigation queue. Reading it does not claim, close or change any case or payment.' };
+  }, { isolation: 'REPEATABLE READ', readOnly: true });
+}
 async function detail(db, actor, id) {
   await assertActor(db, actor, { admin: true });
   const row = (await db.query(projection + ' WHERE c.id=$1', [id])).rows[0];
@@ -173,4 +199,4 @@ async function decide(db, actor, id, body, { now = Date.now, authorization } = {
   });
   return detail(db, actor, id);
 }
-module.exports = { recordFinding, scan, list, detail, analysis, decide, finding, bindingMatches, VERSION };
+module.exports = { recordFinding, scan, list, queue, detail, analysis, decide, finding, bindingMatches, VERSION };

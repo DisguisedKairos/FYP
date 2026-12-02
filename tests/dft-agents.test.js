@@ -220,10 +220,10 @@ pg('Assistant greets connection checks without banking evidence or ungrounded mo
   });
   const f=await fixture(t,{agentModel}),client=f.client();await client.login('jamie@greenlink.demo');
   const before=await financialSnapshot(f.db),tx=Number((await f.db.query('SELECT count(*) FROM transactions')).rows[0].count);
-  for(const message of ['test','Hello!','Are you working?','What can you do?']){
+  for(const [message,expected] of [['test',/^GLDB Assistant is responding\. Ask about account balances/],['Hello!',/^Hello! I’m the GLDB Assistant\. Ask about account balances/],['Are you working?',/^GLDB Assistant is responding\./],['What can you do?',/^I can help with account balances/]]){
     const answer=await post(client,'assistant',{message,engine:'openai'});
     assert.equal(answer.status,200,JSON.stringify(answer.data));
-    assert.match(answer.data.reply,/Assistant is responding/);assert.equal(answer.data.clarification,true);
+    assert.match(answer.data.reply,expected);assert.equal(answer.data.clarification,true);
     assert.equal(answer.data.engine,'openai');assert.deepEqual(answer.data.steps,[]);assert.deepEqual(answer.data.actions,[]);
     assert.equal(answer.data.evidenceReferences,undefined);assert.equal(answer.data.narrativeWithheld,undefined);
     assert.ok(answer.data.suggestions.includes('What is my balance?'));assert.ok(!JSON.stringify(answer.data).includes('999999'));
@@ -232,6 +232,13 @@ pg('Assistant greets connection checks without banking evidence or ungrounded mo
   }
   assert.equal(calls,4);assert.deepEqual(await financialSnapshot(f.db),before);
   assert.equal(Number((await f.db.query('SELECT count(*) FROM transactions')).rows[0].count),tx);
+  await client.login('reviewer@greenlink.demo');
+  const staff=await post(client,'assistant',{message:'Hello',engine:'openai'});
+  assert.equal(staff.status,200,JSON.stringify(staff.data));
+  assert.match(staff.data.reply,/^Hello! I’m the GLDB Assistant for bank staff\. Ask me to list which open fraud cases to review first, investigate an outgoing payment/);
+  assert.ok(staff.data.suggestions.includes('Which open fraud cases should I review first?'));
+  assert.ok(staff.data.suggestions.includes('What did the daily news fraud check find?'));
+  assert.ok(!staff.data.suggestions.includes('What is my balance?'),'staff are not offered customer-only suggestions');
 });
 
 pg('A banking question without model evidence gets a bounded tool retry and retains citation checks',async t=>{
@@ -296,11 +303,20 @@ pg('Agent budgets persist in PostgreSQL and concurrent slots cannot be bypassed 
   const f=await fixture(t,{http:false}),users=await actors(f.db),key=require('../banking/security').bucketKey('agents:user',String(users.jamie.id));
   await f.db.query('INSERT INTO auth_attempts(bucket_key,attempts,window_started_at,expires_at) VALUES($1,40,now(),now()+interval \'15 minutes\')',[key]);
   const agent=createAgents({db:f.db,model:f.agentModel});
-  await assert.rejects(agent.execute(users.jamie,'assistant',{message:'Show my balances'}),e=>e.status===429);
+  await assert.rejects(agent.execute(users.jamie,'assistant',{message:'Show my balances'}),e=>e.status===429&&/^You have reached the assistant question limit for now\. Try again in 1[45] minutes\.$/.test(e.message)&&!/authentication/.test(e.message)&&e.retryAfter>0);
   await f.db.query('DELETE FROM auth_attempts WHERE bucket_key=$1',[key]);
-  for(let i=0;i<2;i++)await f.db.query("INSERT INTO agent_runs(id,user_id,auth_version,kind,engine) VALUES($1,$2,$3,'assistant','workflow')",[randomUUID(),users.alex.id,users.alex.auth_version]);
-  await assert.rejects(createAgents({db:f.db,model:f.agentModel}).execute(users.jamie,'assistant',{message:'Show my balances'}),e=>e.status===429);
+  const running=async(user,count)=>{for(let i=0;i<count;i++)await f.db.query("INSERT INTO agent_runs(id,user_id,auth_version,kind,engine) VALUES($1,$2,$3,'assistant','workflow')",[randomUUID(),user.id,user.auth_version]);};
+  await running(users.jamie,2);
+  await assert.rejects(createAgents({db:f.db,model:f.agentModel}).execute(users.jamie,'assistant',{message:'Show my balances'}),e=>e.status===429&&/previous assistant requests are still running/.test(e.message)&&e.retryAfter===30);
   assert.equal(Number((await f.db.query('SELECT count(*) FROM agent_runs')).rows[0].count),2);
+  await f.db.query('DELETE FROM agent_runs');
+  await running(users.alex,2);
+  const other=await createAgents({db:f.db,model:f.agentModel}).execute(users.jamie,'assistant',{message:'Show my balances'});
+  assert.ok(other.runId,'two other people\'s unfinished requests no longer block a different user');
+  await f.db.query("DELETE FROM agent_tool_calls");await f.db.query('DELETE FROM agent_runs');
+  await running(users.alex,3);await running(users.reviewer,3);
+  await assert.rejects(createAgents({db:f.db,model:f.agentModel}).execute(users.jamie,'assistant',{message:'Show my balances'}),e=>e.status===429&&/busy with other requests/.test(e.message));
+  assert.equal(Number((await f.db.query('SELECT count(*) FROM agent_runs')).rows[0].count),6);
 });
 pg('Expired conversation references and revoked HTTP sessions cannot continue an agent task',async t=>{
   const f=await fixture(t,{http:false}),users=await actors(f.db),agent=createAgents({db:f.db,model:f.agentModel});

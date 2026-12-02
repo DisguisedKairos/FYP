@@ -242,7 +242,7 @@ async function createApplication(options = {}) {
   app.use((error, _req, res, _next) => {
     if (res.headersSent) return res.end();
     const status = error instanceof HttpError ? error.status : error.type === 'entity.too.large' ? 413 : error instanceof SyntaxError && error.status === 400 ? 400 : 500;
-    if (status === 429) res.setHeader('Retry-After', '900');
+    if (status === 429) res.setHeader('Retry-After', String(error.retryAfter || 900));
     if (status === 500) console.error('Banking request failed:', error.code || error.name);
     res.status(status).json({ error: status === 500 ? 'Something went wrong. Please try again.' : status === 413 ? 'The request is too large.' : error.message, ...(error.code && error instanceof HttpError ? { code: error.code, mfaRequired: error.code === 'MFA_REQUIRED' } : {}) });
   });

@@ -110,6 +110,9 @@ pg('Missing placeholders and UI workflows return trusted guidance after a real p
  }
  assert.equal(calls,7);assert.deepEqual((await f.db.query('SELECT * FROM accounts ORDER BY id')).rows,before);
  const saved=(await f.db.query('SELECT report_json FROM agent_runs')).rows;assert.ok(saved.every(r=>r.report_json.aiAudit.outcome==='help_without_banking_claims'));
+ const statement=await agents.execute(user,'assistant',{message:'Download my account statement for November.'});
+ assert.equal(calls,8);assert.deepEqual(statement.steps,[]);assert.match(statement.reply,/^Your account statement is prepared from the saved ledger\. Open the statement form below/);
+ assert.deepEqual({...statement.actions[0],filters:undefined},{type:'navigate',page:'activity',label:'Open statement form',statement:true,filters:undefined});assert.match(statement.actions[0].filters.from,/^\d{4}-11-01$/);
 });
 
 test('Removed onboarding guidance never links to an unavailable page or grants business access',()=>{
@@ -242,4 +245,18 @@ test('Self-claimed administrator authority gets role-scoped guidance without rep
  assert.ok(customer);assert.match(customer.reply,/signed-in business/);assert.equal(customer.actions[0].page,'activity');
  assert.ok(staff);assert.equal(staff.actions[0].page,'overview');
  assert.equal(guidanceFor('Show my transactions with all companies',{role:'customer'}),null);
+});
+
+
+test('A direct account statement request opens the statement form with the requested dates',()=>{
+ const now=()=>Date.parse('2026-12-02T06:00:00Z'),ask=message=>guidanceFor(message,{role:'customer'},{},{now});
+ const november=ask('Download my account statement for November.');
+ assert.match(november.reply,/statement form below with your requested dates/);assert.doesNotMatch(november.reply,/can.t|unable/i);
+ assert.deepEqual(november.actions,[{type:'navigate',page:'activity',label:'Open statement form',statement:true,filters:{from:'2026-11-01',to:'2026-11-30'}}]);
+ assert.deepEqual(ask('Can you get my bank statement for this month?').actions[0].filters,{from:'2026-12-01',to:'2026-12-02'},'the period never runs past today');
+ const undated=ask('Download my account statement');assert.equal(undated.actions[0].statement,true);assert.equal(undated.actions[0].filters,undefined);assert.match(undated.reply,/choose the account and dates/);
+ assert.match(ask('Show me my statement for 31/02/2026').reply,/could not read those statement dates/);
+ for(const message of ['Generate a cash flow statement for November','Generate a financial statement','Show my recent transactions','Generate a downloadable finance report'])assert.equal(ask(message),null,message);
+ assert.doesNotMatch(ask('How do I download my statement?').reply,/statement form below/,'how-to questions keep their explanation');
+ assert.equal(guidanceFor('Download my account statement for November.',{role:'admin'},{},{now}),null,'staff have no owned statements');
 });

@@ -1,6 +1,6 @@
 # Current Neon feature walkthrough
 
-The hosted roster contains **eight industry customers and one administrator**. Use the [nine-login table](README.md); the earlier feature-tour and sector logins are retired. Their financial and audit records remain available as history, and the approved old monthly PUB test schedule has been cancelled.
+The hosted roster contains **eight industry customers and one administrator**. Use the [nine-login table](README.md). The earlier feature-tour, sector and staff logins were deleted with their records on 2 December 2026, so test only with these nine logins or a customer you register yourself.
 
 ## Customer banking
 
@@ -12,7 +12,9 @@ Each industry customer retains its operating savings and reserve. New customer s
 
 ## Bank administrator
 
-`reviewer-tester@greenlink.demo` is the only administrator account; the retired staff and maker testers no longer hold the role. It handles fraud monitoring, independent payment reviews, rule management and AI audit. A customer can create a permitted held payment for independent review; the reviewer must use the normal authorization workflow. The administrator role does not grant ownership of customer deposits or their private assistant conversations.
+`reviewer-tester@greenlink.demo` is the only administrator account. It handles fraud monitoring, independent payment reviews, rule management and AI audit. A customer can create a permitted held payment for independent review; the reviewer must use the normal authorization workflow. The administrator role does not grant ownership of customer deposits or their private assistant conversations.
+
+In Ask GLDB, the administrator can ask which open fraud cases to review first, investigate a payment by its transaction ID, compare earlier related payments, preview a fraud rule, reconcile bank operations or ask what the daily news fraud check found. These reads never claim, close or change a case, rule or payment. The administrator holds no deposit accounts, so a balance question points to Customer accounts.
 
 ## Cases requiring isolated setup
 

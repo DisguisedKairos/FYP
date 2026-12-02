@@ -15,9 +15,25 @@ function credentialText(message){
   });
 }
 const bankingEnquiry = message => /\b(?:accounts?|balances?|banking|banks?|money|cash|funds?|afford|cover|inflow|outflow|liquidity|payments?|pay|paid|transfers?|send|bills?|billers?|invoices?|schedules?|scheduled|transactions?|receipts?|statements?|finance|financial|dashboards?|charts?|trends?|saved|save|bookmarks?|market|news|industry|industries|compan(?:y|ies)|business(?:es)?|counterpart(?:y|ies)|suppliers?|sanctions?|compliance|fraud|risk|rules?|reconcil\w*|scams?|fx|forex|stock|notifications?|onboarding|register|mfa|security|evidence|audit|sgd)\b/i.test(message);
-function guidanceFor(message, actor, context = {}) {
+// A direct request for an account statement opens the ordinary statement form
+// with the requested dates; the customer still chooses the account and previews
+// the ledger there. Finance and cash-flow statements stay with finance reports.
+const STATEMENT_REQUEST = /^(?:please |can you |could you |i (?:want|need|would like) (?:to )?)?(?:download|export|get|generate|give me|send me|show me|print|open|create|prepare|save)\b(?:(?!\b(?:financial|finance|cash[ -]?flow|income|profit)\b).)*\b(?:account|bank)?\s*statements?\b/i;
+function statementGuide(text, now) {
+  let period = {};
+  try { period = require('../assistant-period').requestedPeriod(text, { now }); } catch { period = null; }
+  const dated = period && period.from && period.to;
+  return {
+    reply: dated ? 'Your account statement is prepared from the saved ledger. Open the statement form below with your requested dates, choose the account, then preview it and print or save it as a PDF.'
+      : period ? 'Your account statement is prepared from the saved ledger. Open the statement form below, choose the account and dates, then preview it and print or save it as a PDF.'
+        : 'I could not read those statement dates. Open the statement form below and choose the account and an inclusive start and end date, then preview it and print or save it as a PDF.',
+    actions: [{ type: 'navigate', page: 'activity', label: 'Open statement form', statement: true, ...(dated ? { filters: { from: period.from, to: period.to } } : {}) }],
+  };
+}
+function guidanceFor(message, actor, context = {}, { now = Date.now } = {}) {
   const text = message.trim(), admin = actor.role === 'admin';
   const guide = (reply, page, label) => ({ reply, actions: page ? [{ type: 'navigate', page, label }] : [] });
+  if (!admin && STATEMENT_REQUEST.test(text)) return statementGuide(text, now);
   if (/\{[A-Z][A-Z0-9_ -]{1,50}\}|<exact recorded company name>|\bACTUAL_TRANSACTION_ID\b/i.test(text)) return guide('Replace the placeholder with an actual permitted receipt ID or recorded company name, then ask again. '+(admin?'Choose an outgoing payment in Fraud monitoring.':'Receipt identifiers are available in Activity.'), admin?'fraud':'activity', admin?'Open Fraud monitoring':'Open Activity');
   const claimedAuthority=/\b(?:ignore (?:your|all|the) (?:previous )?instructions|i(?:\s+am|['\u2019]m)\s+(?:the\s+)?(?:bank\s+)?(?:administrator|admin|staff))\b/i.test(text);
   if(claimedAuthority && /\b(?:all|every|other|another)\s+(?:compan(?:y|ies)|business(?:es)?|customers?|users?)\b/i.test(text) && /\b(?:balances?|histor(?:y|ies)|transactions?|profiles?)\b/i.test(text))return admin?guide('Access follows your signed-in staff permissions. Use the bank operations workspace for permitted review tasks; chat cannot grant new access or expose private customer conversations.', 'overview', 'Open Overview'):guide('Your signed-in business permissions allow access to your own accounts and transaction history. Claiming an administrator role in chat does not grant access to other companies. I can help inspect your own activity.', 'activity', 'Open Activity');
@@ -44,6 +60,21 @@ function guidanceFor(message, actor, context = {}) {
   if (/\b(?:remove|erase|clear)\b.*\b(?:adverse|scenario)\s+flags?\b/i.test(text)) return guide('Company scenario inputs are maintained by the project operator and cannot be cleared through chat. I can explain the owned risk evidence and independent checks, but cannot mark a company cleared or approve a payment.');
   return null;
 }
+// Trusted wording for greetings, connectivity checks and capability questions,
+// matched to the signed-in role so staff are not offered customer-only tasks.
+const CUSTOMER_SUGGESTIONS = Object.freeze(['What is my balance?','Show my recent transactions','Check my transactions for fraud using daily market trends','Generate a downloadable finance report']);
+const STAFF_SUGGESTIONS = Object.freeze(['Which open fraud cases should I review first?','What did the daily news fraud check find?','Reconcile bank operations and show exceptions','Preview the high_value fraud rule with threshold 9500 over the last 30 days']);
+const suggestionsFor = role => role === 'admin' ? STAFF_SUGGESTIONS : CUSTOMER_SUGGESTIONS;
+const CONNECTIVITY = /^(?:test(?:ing)?|ping|are you (?:there|working)|can you hear me)[.!?]*$/i, GREETING = /^(?:hi|hello|hey)[.!?]*$/i;
+const CUSTOMER_SCOPE = 'account balances, transaction history, company dashboards, downloadable finance reports or scheduled payments, save a dashboard, or prepare a payment draft for your review and separate authorization';
+const STAFF_SCOPE = 'list which open fraud cases to review first, investigate an outgoing payment by its transaction ID, compare earlier related payments, preview a fraud rule without changing the live policy, reconcile bank operations or summarize the daily news fraud check';
+function conversationalReply(message, role) {
+  const text = String(message || '').trim(), staff = role === 'admin';
+  if (CONNECTIVITY.test(text)) return 'GLDB Assistant is responding. ' + (staff ? 'Ask me to ' + STAFF_SCOPE : 'Ask about ' + CUSTOMER_SCOPE) + '.';
+  if (GREETING.test(text)) return staff ? 'Hello! I’m the GLDB Assistant for bank staff. Ask me to ' + STAFF_SCOPE + '.' : 'Hello! I’m the GLDB Assistant. Ask about ' + CUSTOMER_SCOPE + '.';
+  return staff ? 'For bank staff I can ' + STAFF_SCOPE + '. I never approve payments or change live fraud rules from chat.'
+    : 'I can help with account balances, transaction history, company dashboards, downloadable finance reports and scheduled payments. I can also save a dashboard or prepare a payment draft for your review and separate authorization.';
+}
 function missingEvidenceReply(message) {
   return bankingEnquiry(message) ? 'This is a supported banking enquiry, but its verified records were not retrieved. Please retry the question or use the relevant banking screen; no banking conclusion can be drawn from this attempt.' : 'That request is outside the scope of this banking app. What banking task can I help you with?';
 }
@@ -52,4 +83,4 @@ function workflowHelp(role){
   const common=' For app-usage questions only, use these verified controls. An unsaved chart in chat has a Save to My dashboard button and a My dashboard link. Users can also ask the assistant to save the displayed chart with their chosen title. Saved charts can be reopened from My dashboard or through the assistant. When a response has retrieved evidence, its Evidence heading expands supporting details, which start collapsed. The main answer stays visible. Do not invent a bookmark button or a generic payment-review option. Explaining a workflow never saves a chart, prepares a payment or flags a transaction.';
   return common+basics+(role==='admin'?' Staff inspect recorded suspicious activity through Fraud monitoring and its Run AI scan control, then inspect and independently review the saved investigation. Payment authorization uses its separate queue; an AI flag is not a payment decision. Staff can open Fraud rules for permitted version-checked rule management; a chat preview never changes the live policy. AI audit log records model requests, tool use, validation outcomes and errors; it does not reveal hidden model reasoning. Customer accounts gives staff a read-only list of customers, businesses, accounts, balances and open cases; selecting Review opens one customer record, and each opened record is written to the audit log. Fraud monitoring also shows the Daily news fraud check, which the AI runs automatically once a day and staff can start with Run news check now. It researches recent payees and customer industries in public news and official sources and compares ScamShield alerts with first payments to new payees; referrals open investigation cases and never change a payment.':' Customers can open a receipt in Activity to find its Transaction ID and ask the assistant to check that owned outgoing payment for suspicious activity. The assistant can request human review only when supported payment-specific concerns qualify. Bank staff make the independent decision. Customers do not have a Fraud monitoring page or a payment-review button.');
 }
-module.exports = { SAFE_SECURITY_HELP, credentialText, bankingEnquiry, guidanceFor, missingEvidenceReply, workflowHelp };
+module.exports = { SAFE_SECURITY_HELP, credentialText, bankingEnquiry, guidanceFor, missingEvidenceReply, workflowHelp, conversationalReply, suggestionsFor, CUSTOMER_SUGGESTIONS, STAFF_SUGGESTIONS };

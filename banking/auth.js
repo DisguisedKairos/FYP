@@ -15,13 +15,16 @@ function objectBody(value) {
   return value;
 }
 
-function rateError(expires, now) {
-  const error = new HttpError(429, 'Too many authentication attempts. Try again later.');
-  error.retryAfter = Math.max(1, Math.ceil((milliseconds(expires) - now.getTime()) / 1000));
+// Callers outside sign-in pass their own message (text, or a function of the
+// seconds left) so a usage budget never reads as a failed sign-in.
+function rateError(expires, now, message) {
+  const retryAfter = Math.max(1, Math.ceil((milliseconds(expires) - now.getTime()) / 1000));
+  const error = new HttpError(429, typeof message === 'function' ? message(retryAfter) : message || 'Too many authentication attempts. Try again later.');
+  error.retryAfter = retryAfter;
   return error;
 }
 
-async function consumeLimits(db, buckets, now) {
+async function consumeLimits(db, buckets, now, { message } = {}) {
   return db.transaction(async client => {
     const locked = [];
     // A stable lock order also protects concurrent attempts using overlapping
@@ -35,7 +38,7 @@ async function consumeLimits(db, buckets, now) {
         SET attempts=auth_attempts.attempts RETURNING *`, [bucket.key, now, expires])).rows[0];
       const expired = milliseconds(row.expires_at) <= now.getTime();
       const attempts = expired ? 0 : row.attempts;
-      if ((!expired && row.locked_until && milliseconds(row.locked_until) > now.getTime()) || attempts >= bucket.maximum) throw rateError(row.expires_at, now);
+      if ((!expired && row.locked_until && milliseconds(row.locked_until) > now.getTime()) || attempts >= bucket.maximum) throw rateError(row.expires_at, now, message);
       locked.push({ ...bucket, attempts: attempts + 1, started: expired ? now : row.window_started_at, expires: expired ? expires : row.expires_at });
     }
     for (const bucket of locked) await client.query(`UPDATE auth_attempts SET attempts=$2,window_started_at=$3,expires_at=$4,locked_until=$5 WHERE bucket_key=$1`,
