@@ -39,16 +39,18 @@ Setup creates the application and migration roles with SQL rather than the Neon 
 
 Setup saves new role credentials before database changes so an interrupted run can resume. Repeated setup reuses credentials for the same endpoint/database and refuses unknown or elevated existing roles. It does not overwrite unrelated tables, reset logins or reseed banking data. Runtime child processes do not inherit Neon API keys or the direct bootstrap URL.
 
-## Synthetic test accounts
+## Current hosted accounts and isolated feature-tour fixtures
 
-For this FYP demonstration, prepare new synthetic users and banking examples explicitly after the app is running:
+The shared hosted database uses the [current nine-login roster](../data/testing/neon/README.md): eight industry customers and one administrator. Use the [current walkthrough](../data/testing/neon/FEATURE-TESTING.md). Retired feature-tour logins are not part of that roster. MFA can be enrolled through **Profile & security** on an existing account; coordinate changes when that account is shared.
+
+The following legacy commands are for an owner-controlled isolated feature-tour database only. Before using them, explicitly configure the loopback app and both migration/runtime connections for that separate database. Do not run them against the shared hosted database to recreate retired identities:
 
 ~~~sh
 npm run test:accounts:neon
 npm run test:accounts:otp:neon
 ~~~
 
-The account command uses the real configured AI scoring gateway and verifies login, independent authorization, customer isolation, MFA and assistant evidence. It requires a loopback application origin and matching Neon migration/runtime endpoints. Credentials and recovery codes are saved separately under data/testing/neon/. The selected synthetic test login files are shared in Git; remove or rotate demo accounts before public deployment. Database connection credentials and API keys remain private. Open data/testing/neon/FEATURE-TESTING.md for passwords and the complete walkthrough. Reruns retain changed passwords, MFA, balances and review decisions.
+The account command uses the real configured AI scoring gateway and verifies login, independent authorization, customer isolation, MFA and assistant evidence. It requires a loopback application origin and matching Neon migration/runtime endpoints. It writes feature-tour credentials and recovery codes under `data/testing/neon/`, so preserve the current hosted guides before generating files for another database. Reruns retain changed passwords, MFA, balances and review decisions within that fixture. Historical feature-tour files do not establish current hosted credentials. Database connection credentials and API keys remain private.
 
 These are newly generated test identities. Existing local users, passwords and transactions were not uploaded. The original native PostgreSQL database remains on 127.0.0.1:55432. A private pre-setup database dump and environment copies are retained under data/backups/neon-setup-2026-10-29T05-21-25-748Z/. Keep native and Neon credential guides separate.
 

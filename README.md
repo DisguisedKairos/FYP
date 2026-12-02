@@ -22,7 +22,7 @@ Ask the assistant **Check my transactions for fraud using daily market trends** 
 
 | Area | Implemented features |
 | --- | --- |
-| Accounts | Business registration and independent approval, savings management, dashboard and balance enquiry |
+| Accounts | Business registration, savings management, dashboard and balance enquiry |
 | Transactions | Password-authorized internal transfers, simulated bill settlement, one-time/weekly/monthly schedules |
 | Experience | History/search, CSV exports, printable/PDF statements, private banking assistant and payment drafts |
 | Operations | Durable notifications, independent payment review, versioned fraud rules, financial audit history and AI evaluation audit |
@@ -77,7 +77,7 @@ This is an evidence trace, not hidden model reasoning. Raw prompts, user message
 
 ## Neon database
 
-The current workspace is connected to the Neon production branch of greenlink-dft (dry-glitter-49989056), database neondb. The web app and Express/FastAPI services still run on this computer. PostgreSQL is the only Neon service configured.
+The current workspace is connected to the Neon production branch of greenlink-dft (dry-glitter-49989056), database neondb. Local Express/FastAPI services and the hosted Vercel app use their separately configured runtime environments. PostgreSQL is the only Neon service configured.
 
 ~~~sh
 npm run db:check
@@ -85,7 +85,7 @@ npm run build
 npm start
 ~~~
 
-Open **http://localhost:3000**. For fresh synthetic Neon logins, run `npm run test:accounts:neon` with the app running, then open `data/testing/neon/FEATURE-TESTING.md`. These credentials are separate from the original native database logins. Use `npm run test:accounts:otp:neon` for its MFA tester.
+Open **http://localhost:3000** and use the [current nine-login roster](data/testing/neon/README.md). To test MFA, sign in to an existing customer account and open **Profile & security** to set up an authenticator; coordinate enrollment changes with anyone sharing that account. The legacy `test:accounts:neon` and `test:accounts:otp:neon` commands belong to an explicitly configured isolated feature-tour database, not the shared hosted database. Do not run them to restore retired logins.
 
 After `neon deploy` or a CLI environment pull, run `npm run db:setup:neon` before starting the app to restore the restricted application connection. See [Neon setup and verification](docs/neon.md) for the complete commands, permissions and backup locations. Existing local accounts and transactions have not been uploaded.
 
@@ -130,7 +130,7 @@ npm run demo:agents
 
 Functional/security tests use clearly isolated controlled model adapters. They do not measure language-model quality. demo:agents uses actual configured AI provider and the private scoring gateway in a disposable PostgreSQL schema, then removes that schema. The real-process integration command is node scripts/platform-smoke.js with the configured separate TEST_DATABASE_URL; without usable model credentials it verifies the explicit unavailable path, never simulated success.
 
-The original native login table is in `data/testing/README.md`; Neon logins are in `data/testing/neon/FEATURE-TESTING.md`; generated initial passwords and MFA material are in `data/testing/FEATURE-TESTING.md`. See [feature testing](docs/feature-testing.md). The selected synthetic test login files under `data/testing/` are included in Git. Application secrets, PostgreSQL credentials and live database files remain excluded; source packages exclude the entire data directory.
+The current hosted login table is in [data/testing/neon/README.md](data/testing/neon/README.md), with its walkthrough in [data/testing/neon/FEATURE-TESTING.md](data/testing/neon/FEATURE-TESTING.md). The original native files and generated feature-tour credentials/MFA material under `data/testing/` describe separate or historical fixtures. See [feature testing](docs/feature-testing.md). The selected synthetic test login files under `data/testing/` are included in Git. Application secrets, PostgreSQL credentials and live database files remain excluded; source packages exclude the entire data directory.
 
 ## Vercel multi-service hosting
 
