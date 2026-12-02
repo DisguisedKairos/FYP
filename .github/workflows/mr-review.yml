@@ -2,7 +2,7 @@ name: AI Merge Request Review
 
 on:
   pull_request:
-    types: [opened, synchronize]
+    types: [opened, synchronize, reopened]
 
 jobs:
   ai-review:
