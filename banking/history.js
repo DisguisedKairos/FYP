@@ -107,7 +107,8 @@ async function exportCsv(db, user, params = new URLSearchParams(), now = Date.no
   return snapshot(db, async client => {
     const { where, values } = await filters(client, user.id, params); pagination(params);
     const rows = (await client.query(`${ROWS} WHERE ${where} ORDER BY ${DESC}`, values)).rows;
-    const headings = ['Date', 'Account', 'Account number', 'Type', 'Description', 'Counterparty', 'Amount SGD', 'Status', 'Reference', 'Transaction ID', 'Requested at', 'Completed at'];
+    // Timestamps are ISO UTC, labelled as in the finance report, so an early-morning SGT payment is not read as the previous day.
+    const headings = ['Date (UTC)', 'Account', 'Account number', 'Type', 'Description', 'Counterparty', 'Amount SGD', 'Status', 'Reference', 'Transaction ID', 'Requested at (UTC)', 'Completed at (UTC)'];
     const lines = [headings.map(csvText).join(',')];
     for (const row of rows) {
       const fields = [iso(row.created_at), row.account_name, row.account_number, row.type, row.description, row.counterparty, null, row.status, row.reference, row.id, iso(row.requested_at), row.completed_at ? iso(row.completed_at) : ''];
